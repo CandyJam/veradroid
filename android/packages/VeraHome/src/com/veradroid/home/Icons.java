@@ -22,7 +22,7 @@ final class Icons {
         HOME, GRID, BACK, CHEV_R, CHEV_U, CHEV_D, GEAR, POWER, SUN_S, SUN_L, WARM, WIFI, INVERT, REFRESH, SWITCH, EYE,
         SLIDERS, INFO, CLOSE, PLUS, MINUS, BELL, MOON, FONT, SWIPE, BOOK, UPLOAD, CLOUD, SEARCH, STORE, CHART, BLUETOOTH, CAMERA,
         EXIT, MORE, LIST, PLANE, BOOKMARK, TOC,
-        FOLDER, USER, DEVICE, IMAGE, NOTE, LAYOUT, CLOCK, CALENDAR, WIDGET, CLEAN, LOCK, UNLOCK
+        FOLDER, USER, DEVICE, IMAGE, NOTE, LAYOUT, CLOCK, CALENDAR, WIDGET, CLEAN, LOCK, UNLOCK, CHECK
     }
 
     static void draw(Canvas c, Kind k, float size, int color) {
@@ -32,7 +32,7 @@ final class Icons {
         p.setStrokeCap(Paint.Cap.ROUND);
         p.setStrokeJoin(Paint.Join.ROUND);
         float s = size / 24f;
-        p.setStrokeWidth(Math.max(2.2f, 1.9f * s));
+        p.setStrokeWidth(Math.max(2f, 1.6f * s));   // 线宽 1.6/24（以前 1.9）：和 2 像素的框线、1 像素的细线放在一起更轻、更像 Kindle 原生图标
         c.save();
         c.scale(s, s);
         p.setStrokeWidth(p.getStrokeWidth() / s);
@@ -118,6 +118,7 @@ final class Icons {
             c.drawCircle(12, 7.6f, 1.3f, f);
             break; }
         case CLOSE: c.drawLine(6, 6, 18, 18, p); c.drawLine(18, 6, 6, 18, p); break;
+        case CHECK: poly(c, p, 4.5f, 12.5f, 9.5f, 17.5f, 19.5f, 6.5f); break;   // 对话框里选中的那一项
         case CLEAN:   // 清后台：后面一摞应用（两个框的边），前面一个框里打叉
             c.drawLine(8, 3.5f, 20.5f, 3.5f, p); c.drawLine(20.5f, 3.5f, 20.5f, 16, p);
             c.drawRoundRect(new RectF(3.5f, 8, 16, 20.5f), 2, 2, p);
@@ -306,7 +307,7 @@ final class Icons {
         if (caption != null) {
             TextView tv = new TextView(c);
             tv.setTypeface(Fonts.typeface(c));
-            tv.setText(caption);
+            tv.setText(L.t(caption));
             tv.setTextSize(sp);
             tv.setGravity(android.view.Gravity.CENTER);
             tv.setSingleLine(true);
@@ -361,30 +362,12 @@ final class Icons {
         void set(boolean v) { if (v == on) return; on = v; invalidate(); }
 
         @Override protected void onMeasure(int w, int h) {
-            setMeasuredDimension(Ui.dp(getContext(), 64), Ui.dp(getContext(), 36));
+            setMeasuredDimension(Ui.dp(getContext(), 60), Ui.dp(getContext(), 44));
         }
 
-        private final boolean square = Blocks.on(getContext());
         @Override protected void onDraw(Canvas c) {
-            if (square) {   // 方块风格：和 Blocks.Switch 一样的方框开关
-                int w = getWidth(), h = getHeight(), st = Blocks.stroke(getContext()), g = Ui.dp(getContext(), 5);
-                p.setAntiAlias(false); p.setColor(Color.BLACK); p.setStyle(Paint.Style.FILL);
-                c.drawRect(0, 0, w, st, p); c.drawRect(0, h - st, w, h, p); c.drawRect(0, 0, st, h, p); c.drawRect(w - st, 0, w, h, p);
-                int side = h - 2 * g;
-                if (on) c.drawRect(w - g - side, g, w - g, h - g, p);
-                else { p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(st); c.drawRect(g + st / 2f, g + st / 2f, g + side - st / 2f, h - g - st / 2f, p); }
-                return;
-            }
-            float w = getWidth(), h = getHeight(), r = h / 2f - 2;
-            p.setStyle(on ? Paint.Style.FILL : Paint.Style.STROKE);
-            p.setStrokeWidth(3);
-            p.setColor(Color.BLACK);
-            c.drawRoundRect(new RectF(2, 2, w - 2, h - 2), h / 2f, h / 2f, p);
-            float cx = on ? w - h / 2f : h / 2f;
-            p.setStyle(Paint.Style.FILL);
-            p.setColor(on ? Color.WHITE : Color.BLACK);
-            c.drawCircle(cx, h / 2f, r - (on ? 4 : 6), p);
-            if (!on) { p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(3); p.setColor(Color.BLACK); }
+            // 两种界面风格用同一个胶囊开关（以前方块风格是方框 + 小方块、经典风格是胶囊，两套读法）
+            Blocks.drawPill(c, p, getContext(), getWidth(), getHeight(), on);
         }
     }
 }

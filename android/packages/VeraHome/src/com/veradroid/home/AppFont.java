@@ -26,7 +26,7 @@ final class AppFont {
         ".ImeSettingsActivity", ".UnknownSourcesActivity", ".FilePickerActivity",
         ".StorageActivity", ".BackupActivity", ".TransferActivity",
         ".ScreensaverActivity", ".LockSettingsActivity", ".FontStoreActivity",
-        ".StoreActivity", ".StatsActivity", ".InboxActivity", ".TouchTestActivity"
+        ".StoreActivity", ".StatsActivity", ".ReceiptActivity", ".InboxActivity", ".TouchTestActivity"
     };
 
     private AppFont() { }

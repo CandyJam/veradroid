@@ -15,6 +15,8 @@ class Seg extends LinearLayout {
     private final String[] labels;
     private int selected = -1;
     private final float sp;
+    /** 第二十八轮：方块风格、一排放得下时画成分段条（外面细框胶囊，选中那格是内缩的黑块），和“我的”页的分段条一个样子 */
+    private boolean bar;
 
     Seg(Context c, String[] labels, float sp, final Listener l) {
         super(c);
@@ -27,6 +29,7 @@ class Seg extends LinearLayout {
         for (String s : labels) if (s != null && s.length() > maxLen) maxLen = s.length();
         int cols = labels.length <= 4 ? (maxLen >= 7 && labels.length >= 3 ? 2 : labels.length) : (maxLen >= 5 ? 3 : 4);
         if (cols < 1) cols = 1;
+        bar = Blocks.on(c) && cols >= labels.length;
         LinearLayout row = null;
         int gap = Ui.dp(c, 6);
         for (int i = 0; i < labels.length; i++) {
@@ -36,6 +39,7 @@ class Seg extends LinearLayout {
                 row.setOrientation(HORIZONTAL);
                 LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
                 if (i > 0) rlp.topMargin = gap;
+                if (bar) { row.setBackground(new Blocks.Frame(c, Blocks.hairline(c), false).pill(c)); row.setPadding(0, 0, 0, 0); }
                 addView(row, rlp);
             }
             final int idx = i;
@@ -50,7 +54,8 @@ class Seg extends LinearLayout {
             buttons[i].setMaxLines(2);
             buttons[i].setPadding(gap, gap, gap, gap);
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
-            lp.leftMargin = col == 0 ? 0 : gap;
+            lp.leftMargin = col == 0 || bar ? 0 : gap;
+            if (bar) buttons[i].setBackground(null);
             row.addView(buttons[i], lp);
         }
         // 最后一行不满时补空白占位，保证所有按钮等宽整齐对齐（高度与按钮一致，绝不能用 1px 压扁整行）
@@ -72,7 +77,7 @@ class Seg extends LinearLayout {
         for (int i = 0; i < buttons.length; i++) {
             Button b = buttons[i];
             boolean on = i == idx;
-            b.setBackground(Ui.frame(c, on));
+            b.setBackground(bar ? (on ? new Blocks.Knob(c) : null) : Ui.frame(c, on));
             b.setTextColor(new android.content.res.ColorStateList(new int[][] { { android.R.attr.state_pressed }, {} },
                 new int[] { on ? android.graphics.Color.BLACK : android.graphics.Color.WHITE, on ? android.graphics.Color.WHITE : android.graphics.Color.BLACK }));
         }

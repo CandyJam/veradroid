@@ -37,6 +37,8 @@ run_case() {
     for a in "$@"; do case $a in BOOKS=*|BOOKKB=*) eval "$a" ;; esac; done
     R=$T/r; rm -rf "$R" "$T/tmp"; mkdir -p "$R/documents/sub" "$R/koreader/settings" "$R/veradroid/backup" "$R/veradroid/state" "$R/veradroid/logs" "$R/system/veradroid" "$T/tmp"
     echo progress > "$R/documents/book1.sdr"; echo notes > "$R/documents/notes.txt"; echo settings > "$R/koreader/settings/reader.lua"
+    # 轻量备份不该带的：KOReader 程序本身、插件的程序文件（bk_light_keep）
+    mkdir -p "$R/koreader/frontend" "$R/extensions/kual/bin"; echo code > "$R/koreader/frontend/ui.lua"; echo bin > "$R/extensions/kual/bin/tool"; echo '{}' > "$R/extensions/kual/config.json"
     b=0; while [ $b -lt ${BOOKS:-20} ]; do
         b=$((b + 1)); n=$(printf '%02d' $b)
         # 文件名里的序号只管认得出；大小递增 1 KB，让“从小到大”排序稳定
@@ -45,7 +47,7 @@ run_case() {
     [ "$M" = none ] || echo "UPDATE_BACKUP=$M" > "$R/system/veradroid/settings.conf"
     {
         echo 'set -eu'
-        echo "VD_TOP='$R'; VD_STATE='$R/veradroid/state'; SYS='$R/system/veradroid'; TMP='$T/tmp'; stamp=20261130-120000"
+        echo "VD_TOP='$R'; VD_STATE='$R/veradroid/state'; VD_BACKUP='$R/veradroid/backup'; VD_LOGS='$R/veradroid/logs'; SYS='$R/system/veradroid'; TMP='$T/tmp'; stamp=20261130-120000"
         echo 'LOOP=0; PARTS=; PARTS_ROOTFS_GZ=; TESTED=device; VP_ON=; UI_AUTO=; VP_L2='
         echo 'vlog() { echo "$*" >> "$TMP/vlog"; }; show() { echo "$*" >> "$TMP/show"; }; vp_step() { echo "$*" >> "$TMP/show"; }'
         echo 'df() { echo "Filesystem 1K-blocks Used Available"; echo "fake 99999999 0 99999999"; }'
@@ -117,6 +119,10 @@ for I in cloud/static/bootstrap.sh cloud/static/bootstrap-legacy.sh; do
     run_case $I light BOOKS=4 BOOKKB=1024 FAKE_DELAY=0.5 VD_BACKUP_CAP=1
     [ "$(last kind)" = light ] && [ -z "$(last timeout)" ] && [ "$(last result)" = ok ] && [ "$(nbooks)" = 0 ] || bad "$I light: affected by the cap ($(tr '\n' ' ' < "$R/veradroid/state/backup.last"))"
     grep -q '备份超时' "$T/tmp/show" 2>/dev/null && bad "$I light: said timeout"
+    lt=$("$REALTAR" -tzf "$(tgz)" 2>/dev/null | tr '\n' ' ')
+    case "$lt" in *koreader/settings/reader.lua*) ;; *) bad "$I light: KOReader settings not backed up ($lt)" ;; esac
+    case "$lt" in *frontend/ui.lua*|*kual/bin/tool*) bad "$I light: program files backed up ($lt)" ;; esac
+    case "$lt" in *kual/config.json*) ;; *) bad "$I light: extension config not backed up ($lt)" ;; esac
     run_case $I off BOOKS=4 FAKE_DELAY=0.5 VD_BACKUP_CAP=1
     [ "$(last result)" = off ] && [ -z "$(last timeout)" ] && [ -z "$(tgz)" ] || bad "$I off: affected by the cap"
 done

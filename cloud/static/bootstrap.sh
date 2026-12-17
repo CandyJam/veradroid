@@ -798,7 +798,8 @@ show() {
     if command -v eips >/dev/null 2>&1; then
         # eips 没有中文字形：中文字节画出来是乱码，叠在上一行没擦掉的尾巴上（legacy 的 Oasis 3 用户照片）。只画英文：
         # “English / 中文”取斜杠前一半，否则去掉非 ASCII；剩下不到 4 个字母、也没有百分比的（纯中文的提示）不画。补空格到 60 列。
-        case "$*" in *" / "*) se=${*%% / *} ;; *) se=$* ;; esac
+        sa_=$*; [ "${VP_LANG:-$(vp_lang)}" = en ] && sa_=$(vp_tr "$*")   # 英文界面：先翻成英文，eips 就能整句画出来
+        case "$sa_" in *" / "*) se=${sa_%% / *} ;; *) se=$sa_ ;; esac
         se=$(printf '%s' "$se" | tr -cd ' -~' | cut -c1-60)
         if [ "$(printf '%s' "$se" | tr -cd 'A-Za-z' | wc -c)" -ge 4 ] || case "$se" in *%*) true ;; *) false ;; esac; then
             eips 1 3 "$(printf '%-60s' "$se")" >/dev/null 2>&1 || true
@@ -881,7 +882,485 @@ vp_t() {
     vp_r "$1" "$2" "$3" "$4" "$8"
     [ -n "${10:-}" ] && [ -n "$6" ] || return 0
     m=; [ "$9" = 1 ] && m=-m
-    "$VP_FB" -q -b $m -C "$7" -B "$8" -O -t "regular=$6,px=$5,top=$2,bottom=$((VP_H - $2 - $4)),left=$1,right=$((VP_W - $1 - $3))" "${10}" >/dev/null 2>&1 || true
+    "$VP_FB" -q -b $m -C "$7" -B "$8" -O -t "regular=$6,px=$5,top=$2,bottom=$((VP_H - $2 - $4)),left=$1,right=$((VP_W - $1 - $3))" "$(vp_tr "${10}")" >/dev/null 2>&1 || true
+}
+# ---- 屏幕文字的语言（docs/i18n.md 2.6）：画字（vp_t / vp_eips）时按中文原文查 vp_tab，换成英文 / 日文；日志照旧中文 ----
+# 语言：环境变量 VD_LANG > settings.conf 的 VD_LANG > 宿主写的副本 veradroid/state/lang；
+# 都没有或是 auto（新装、没选过语言）= 跟 Kindle 自己的语言（/var/local/system/locale 的 LANG=xx_YY）：日文 → 日文，中文 → 中文，其它 → 英文；读不到 = 中文，和原来一样
+vp_lang() {
+    vl_=${VD_LANG:-}
+    [ -n "$vl_" ] || vl_=$(sed -n 's/^VD_LANG=//p' "${SYS:-/mnt/base-us/system/veradroid}/settings.conf" 2>/dev/null | tail -1)
+    [ -n "$vl_" ] || vl_=$(head -c 8 "${VD_TOP:-/mnt/base-us}/veradroid/state/lang" 2>/dev/null)
+    vl_=$(printf '%s' "$vl_" | tr -d ' \t\r\n')
+    case "$vl_" in en|ja|zh) echo "$vl_"; return 0 ;; esac
+    vk_=$(sed -n 's/^[A-Z_]*LANG=//p;s/^LC_ALL=//p' "${VP_KLOCALE:-/var/local/system/locale}" 2>/dev/null | head -1 | tr -d ' "\r')
+    case "$vk_" in ja*) echo ja ;; zh*|'') echo zh ;; [a-z][a-z]*) echo en ;; *) echo zh ;; esac
+}
+# vp_tr 文字：逐行查表（整行相同，或者按 {0} {1} 句式），查不到原样。日文缺的用英文。
+vp_tr() {
+    [ -n "${VP_LANG:-}" ] || VP_LANG=$(vp_lang)
+    if [ "$VP_LANG" = zh ]; then printf '%s' "$1"; return 0; fi
+    case "$1" in *[!\ -~]*) ;; *) printf '%s' "$1"; return 0 ;; esac
+    { vp_tab; printf '\001\n%s' "$1"; } | awk -v L="$VP_LANG" '
+        function tr1(s,    i, k, v, n, f, p, pos, ok, vals, j, out, rest, q, a, b) {
+            if (s in X) return X[s]
+            for (i = 1; i <= np; i++) {
+                k = PK[i]; n = split(k, f, /\{[0-9]\}/)
+                if (index(s, f[1]) != 1) continue
+                pos = length(f[1]) + 1; ok = 1
+                for (j = 2; j <= n; j++) {
+                    rest = substr(s, pos)
+                    if (j == n) { if (f[j] == "") { vals[j - 1] = rest; pos = length(s) + 1; break }
+                                  if (length(rest) <= length(f[j]) || substr(rest, length(rest) - length(f[j]) + 1) != f[j]) { ok = 0; break }
+                                  vals[j - 1] = substr(rest, 1, length(rest) - length(f[j])); pos = length(s) + 1; break }
+                    q = index(rest, f[j]); if (q <= 1) { ok = 0; break }
+                    vals[j - 1] = substr(rest, 1, q - 1); pos += q - 1 + length(f[j])
+                }
+                if (!ok) continue
+                out = PV[i]; j = 0
+                while (match(out, /\{[0-9]\}/)) { v = substr(out, RSTART + 1, 1) + 1; a = substr(out, 1, RSTART - 1); b = substr(out, RSTART + RLENGTH); out = a tr1(vals[v]) b }
+                return out
+            }
+            return s
+        }
+        BEGIN { FS = "\t" }
+        !body && $0 == "\001" { body = 1; next }
+        !body { if ($0 ~ /^#/ || NF < 2) next; v = (L == "ja" && NF >= 3 && $3 != "") ? $3 : $2
+                if ($1 ~ /\{[0-9]\}/) { np++; PK[np] = $1; PV[np] = v } else X[$1] = v; next }
+        { lines[++nl] = $0 }
+        END { for (i = 1; i <= nl; i++) { printf "%s", tr1(lines[i]); if (i < nl) printf "\n" } }'
+}
+# 屏幕文字的译文表：中文原文<TAB>English<TAB>日本語（{0} {1} 是变量，具体的句式放在笼统的前面）。由 tools/i18n 维护，docs/i18n.md
+vp_tab() {
+    cat <<'VP_TAB_END'
+# BEGIN vp_tab
+# == 进度画面：标题、副标题、页脚、框里的固定字 ==
+正在安装 VeraDroid	Installing VeraDroid	VeraDroid をインストール中
+正在更新 VeraDroid	Updating VeraDroid	VeraDroid を更新中
+VeraDroid 更新	VeraDroid update	VeraDroid の更新
+Kindle {0} · 固件 {1} · 安装期间别关机、别拔电	Kindle {0} · Firmware {1} · Don't power off or unplug during install	Kindle {0} · ファームウェア {1} · インストール中は電源を切らないでください
+Kindle {0} · 更新期间别关机、别拔电	Kindle {0} · Don't power off or unplug during the update	Kindle {0} · 更新中は電源を切らないでください
+Kindle  · 更新期间别关机、别拔电	Kindle · Don't power off or unplug during the update	Kindle · 更新中は電源を切らないでください
+日志：veradroid/logs/install.log ｜ 一步卡住超过 15 分钟：长按电源键重启 Kindle，再点一次安装（书和设置不会丢）	Log: veradroid/logs/install.log | Stuck on one step for 15+ min: hold the power button to restart the Kindle, then tap install again (books and settings are kept)	ログ：veradroid/logs/install.log ｜ 1 つの手順で 15 分以上止まったら、電源ボタン長押しで Kindle を再起動し、もう一度インストールしてください（本と設定は消えません）
+装完会自动回到 Android；书、应用和账号都保留	Android reopens when done; books, apps and accounts are kept	完了後は自動で Android に戻ります。本・アプリ・アカウントはそのままです
+步骤	Steps	手順
+请稍候	Please wait	お待ちください
+第 {0} 步 / 共 {1} 步	Step {0} of {1}	手順 {0} / {1}
+没有完成 · 代码 {0}	Not completed · Code {0}	未完了 · コード {0}
+# == 步骤名（vp_label） ==
+检查网络	Check network	ネットワーク確認
+下载安装包	Download package	パッケージのダウンロード
+读取离线包	Read offline package	オフラインパッケージの読み込み
+校验安装包	Verify package	パッケージの検証
+备份书库	Back up library	ライブラリのバックアップ
+建系统盘	Create system disk	システムディスク作成
+解压安装包	Unpack package	パッケージの展開
+安装系统	Install system	システムのインストール
+首次开机	First boot	初回起動
+恢复 Kindle 界面	Restore Kindle UI	Kindle 画面の復帰
+启动 Android	Start Android	Android の起動
+优化应用	Optimize apps	アプリの最適化
+# == 网络检查 ==
+正在检查网络…	Checking the network…	ネットワークを確認しています…
+Wi-Fi → 域名解析 → 服务器	Wi-Fi → DNS → Server	Wi-Fi → DNS → サーバー
+网络正常，开始下载	Network OK, starting download	ネットワーク正常、ダウンロードを開始します
+网络有问题	Network problem	ネットワークに問題があります
+■ Wi-Fi　■ 域名解析　■ 服务器	■ Wi-Fi　■ DNS　■ Server	■ Wi-Fi　■ DNS　■ サーバー
+■ Wi-Fi　■ 域名解析　■ 服务器　■ 速度 {0}（正常）	■ Wi-Fi　■ DNS　■ Server　■ Speed {0} (OK)	■ Wi-Fi　■ DNS　■ サーバー　■ 速度 {0}（正常）
+■ Wi-Fi　■ 域名解析　■ 服务器　□ 速度 {0}（很慢）	■ Wi-Fi　■ DNS　■ Server　□ Speed {0} (very slow)	■ Wi-Fi　■ DNS　■ サーバー　□ 速度 {0}（とても遅い）
+■ Wi-Fi 已连接（{0}）	■ Wi-Fi connected ({0})	■ Wi-Fi 接続済み（{0}）
+□ Wi-Fi 没有连上	□ Wi-Fi not connected	□ Wi-Fi 未接続
+□ Wi-Fi 没有连上（{0}）	□ Wi-Fi not connected ({0})	□ Wi-Fi 未接続（{0}）
+□ 域名解析失败：{0}	□ DNS lookup failed: {0}	□ DNS 解決に失敗：{0}
+■ 域名解析：不需要（直接用 IP）	■ DNS: not needed (using IP)	■ DNS：不要（IP を直接使用）
+■ 域名解析 {0}（{1} 秒）	■ DNS {0} ({1} s)	■ DNS {0}（{1} 秒）
+■ 服务器能连上（{0} 秒）	■ Server reachable ({0} s)	■ サーバー接続 OK（{0} 秒）
+□ 连上了服务器（{0} 秒），但安全连接（TLS）握手 20 秒没完成	□ Connected to server ({0} s), but the TLS handshake didn't finish in 20 s	□ サーバーに接続（{0} 秒）、TLS ハンドシェイクが 20 秒で完了しません
+□ 服务器 10 秒连不上（连接超时）	□ Server unreachable for 10 s (connect timeout)	□ 10 秒間サーバーに接続できません（タイムアウト）
+□ 服务器 20 秒没有回应（网络太慢）	□ No server response in 20 s (network too slow)	□ 20 秒間サーバーの応答なし（ネットワークが遅すぎます）
+□ 连接被拒绝 / 被拦截（curl 7）	□ Connection refused / blocked (curl 7)	□ 接続拒否 / ブロック（curl 7）
+□ 安全连接（TLS）失败：Kindle 的时间不对（{0}）	□ TLS failed: the Kindle's clock is wrong ({0})	□ TLS 失敗：Kindle の時刻が正しくありません（{0}）
+□ 安全连接（TLS）失败（curl {0}）	□ TLS failed (curl {0})	□ TLS 失敗（curl {0}）
+□ 服务器在维护（HTTP {0}）	□ Server under maintenance (HTTP {0})	□ サーバーメンテナンス中（HTTP {0}）
+□ 连不上服务器（curl {0}）	□ Cannot reach server (curl {0})	□ サーバーに接続できません（curl {0}）
+没连 Wi-Fi：请在 Kindle 的设置里连上 Wi-Fi 再试	No Wi-Fi: connect to Wi-Fi in Kindle settings and try again	Wi-Fi 未接続：Kindle の設定で Wi-Fi に接続してから再試行してください
+Wi-Fi 连上了，但上不了网（域名解析失败）：换个 Wi-Fi，或在 network.conf 里设 VD_DNS / VD_IP	Wi-Fi is connected but there's no internet (DNS failed): try another Wi-Fi, or set VD_DNS / VD_IP in network.conf	Wi-Fi は接続済みですがインターネットにつながりません（DNS 失敗）：別の Wi-Fi を使うか、network.conf で VD_DNS / VD_IP を設定してください
+换个网络，或改用离线整包 {0}（官网下载，电脑拷进 documents）	try another network, or use the offline package {0} (download from the website, copy into documents from a computer)	別のネットワークを使うか、オフラインパッケージ {0} を使ってください（公式サイトからダウンロードし、パソコンから documents にコピー）
+HTTPS 握手卡住（常见于网络干扰 HTTPS）。不是机器的问题：换个网络，或改用离线整包 {0}（官网下载，电脑拷进 documents）	HTTPS handshake stalled (the network often interferes with HTTPS). Not a device problem: try another network, or use the offline package {0} (download from the website, copy into documents from a computer)	HTTPS ハンドシェイクが止まりました（ネットワークが HTTPS を妨害している場合によく起きます）。端末の問題ではありません：別のネットワークを使うか、オフラインパッケージ {0} を使ってください（公式サイトからダウンロードし、パソコンから documents にコピー）
+连不上 VeraDroid 服务器（连接超时：被拦了或网络太差）。不是机器的问题：换个网络，或改用离线整包 {0}（官网下载，电脑拷进 documents）	Cannot reach the VeraDroid server (timed out: blocked or poor network). Not a device problem: try another network, or use the offline package {0} (download from the website, copy into documents from a computer)	VeraDroid サーバーに接続できません（タイムアウト：ブロックされたかネットワーク不良）。端末の問題ではありません：別のネットワークを使うか、オフラインパッケージ {0} を使ってください（公式サイトからダウンロードし、パソコンから documents にコピー）
+网络太慢，服务器 20 秒没有回应。不是机器的问题：换个网络，或改用离线整包 {0}（官网下载，电脑拷进 documents）	Network too slow, no server response in 20 s. Not a device problem: try another network, or use the offline package {0} (download from the website, copy into documents from a computer)	ネットワークが遅すぎ、サーバーが 20 秒応答しません。端末の問題ではありません：別のネットワークを使うか、オフラインパッケージ {0} を使ってください（公式サイトからダウンロードし、パソコンから documents にコピー）
+连不上 VeraDroid 服务器（连接被拒绝或被拦截）。不是机器的问题：换个网络，或改用离线整包 {0}（官网下载，电脑拷进 documents）	Cannot reach the VeraDroid server (refused or blocked). Not a device problem: try another network, or use the offline package {0} (download from the website, copy into documents from a computer)	VeraDroid サーバーに接続できません（拒否またはブロック）。端末の問題ではありません：別のネットワークを使うか、オフラインパッケージ {0} を使ってください（公式サイトからダウンロードし、パソコンから documents にコピー）
+Kindle 的日期时间不对，HTTPS 证书全部校验失败：在 Kindle 设置里改对日期时间，再点一次	The Kindle's date and time are wrong, so all HTTPS certificates fail: fix the date and time in Kindle settings, then tap again	Kindle の日付と時刻が正しくないため、HTTPS 証明書の検証がすべて失敗します：Kindle の設定で日時を直してから、もう一度タップしてください
+HTTPS 连接失败（网络在拦截或篡改 HTTPS）。不是机器的问题：换个网络，或改用离线整包 {0}（官网下载，电脑拷进 documents）	HTTPS connection failed (the network is blocking or altering HTTPS). Not a device problem: try another network, or use the offline package {0} (download from the website, copy into documents from a computer)	HTTPS 接続に失敗しました（ネットワークが HTTPS をブロックまたは改ざんしています）。端末の問題ではありません：別のネットワークを使うか、オフラインパッケージ {0} を使ってください（公式サイトからダウンロードし、パソコンから documents にコピー）
+VeraDroid 服务器暂时不可用（HTTP {0}）：过一会儿再试，或改用离线整包 {1}	The VeraDroid server is temporarily unavailable (HTTP {0}): try again later, or use the offline package {1}	VeraDroid サーバーは一時的に利用できません（HTTP {0}）：しばらくしてから再試行するか、オフラインパッケージ {1} を使ってください
+连不上 VeraDroid 服务器（可能被墙或服务器维护）。不是机器的问题：换个网络，或改用离线整包 {0}（官网下载，电脑拷进 documents）	Cannot reach the VeraDroid server (possibly blocked, or under maintenance). Not a device problem: try another network, or use the offline package {0} (download from the website, copy into documents from a computer)	VeraDroid サーバーに接続できません（ブロックまたはメンテナンス中の可能性）。端末の問題ではありません：別のネットワークを使うか、オフラインパッケージ {0} を使ってください（公式サイトからダウンロードし、パソコンから documents にコピー）
+# 网络诊断（写给桌面的状态文件）
+正在检查 Wi-Fi、域名解析、服务器…	Checking Wi-Fi, DNS and server…	Wi-Fi・DNS・サーバーを確認しています…
+没连 Wi-Fi	No Wi-Fi	Wi-Fi 未接続
+上不了网（域名解析失败）	No internet (DNS failed)	インターネット接続なし（DNS 失敗）
+服务器连不上	Server unreachable	サーバーに接続できません
+正在测下载速度（用真实的安装包下 6 秒）…	Testing download speed (6 s with the real package)…	ダウンロード速度を測定しています（実際のパッケージで 6 秒）…
+服务器连得上，但查不到安装包	Server reachable, but no package info found	サーバーには接続できますが、パッケージ情報が見つかりません
+□ 查不到安装包信息	□ No package info found	□ パッケージ情報が見つかりません
+网络正常	Network OK	ネットワーク正常
+网络慢	Network slow	ネットワークが遅い
+网络很慢	Network very slow	ネットワークがとても遅い
+■ 速度 {0}（整包约 {1} 分钟）	■ Speed {0} (full package about {1} min)	■ 速度 {0}（パッケージ全体で約 {1} 分）
+□ 速度 {0}（整包约 {1} 分钟）	□ Speed {0} (full package about {1} min)	□ 速度 {0}（パッケージ全体で約 {1} 分）
+□ 速度 {0}（太慢：建议换网络或用离线整包）	□ Speed {0} (too slow: try another network or the offline package)	□ 速度 {0}（遅すぎます：別のネットワークかオフラインパッケージをおすすめします）
+不是机器的问题：可以换个网络，或改用离线整包（官网下载，电脑拷进 Kindle）	Not a device problem: try another network, or use the offline package (download from the website, copy to the Kindle from a computer)	端末の問題ではありません：別のネットワークを使うか、オフラインパッケージを使ってください（公式サイトからダウンロードし、パソコンから Kindle にコピー）
+# == 下载 ==
+连接服务器…	Connecting to server…	サーバーに接続しています…
+正在连接更新服务器…	Connecting to the update server…	アップデートサーバーに接続しています…
+查询最新 VeraDroid 安装包…	Looking up the latest VeraDroid package…	最新の VeraDroid パッケージを確認しています…
+正在下载 VeraDroid {0}（约 {1} MB）…	Downloading VeraDroid {0} (about {1} MB)…	VeraDroid {0} をダウンロードしています（約 {1} MB）…
+网络卡住了：{0} 秒没有收到数据，会自动重试（下好的部分不会丢）。	Network stalled: no data for {0} s, will retry automatically (downloaded parts are kept).	ネットワークが止まっています：{0} 秒間データが届きません。自動で再試行します（ダウンロード済みの部分は消えません）。
+这是网络的问题，不是机器的问题。	This is a network problem, not a device problem.	ネットワークの問題で、端末の問題ではありません。
+预计还要 {0} 分钟	about {0} min left	残り約 {0} 分
+剩余时间要等网速恢复才算得出	time left unknown until the speed recovers	残り時間は速度が戻るまで計算できません
+网络很慢：预计还要 {0} 分钟。不是机器的问题；	Network very slow: about {0} min left. Not a device problem;	ネットワークがとても遅い：残り約 {0} 分。端末の問題ではありません。
+网络很慢：剩余时间要等网速恢复才算得出。不是机器的问题；	Network very slow: time left unknown until the speed recovers. Not a device problem;	ネットワークがとても遅い：残り時間は速度が戻るまで計算できません。端末の問題ではありません。
+可以换个网络，或改用离线整包（官网下载，电脑拷进 Kindle）。	try another network, or use the offline package (download from the website, copy to the Kindle from a computer).	別のネットワークを使うか、オフラインパッケージを使ってください（公式サイトからダウンロードし、パソコンから Kindle にコピー）。
+网络断了 / 卡住了，正在重试（{0}）…	Network dropped or stalled, retrying ({0})…	ネットワークが切れたか止まりました。再試行しています（{0}）…
+网络断了 / 卡住了，正在重试（{0}），下好的部分不会丢…	Network dropped or stalled, retrying ({0}); downloaded parts are kept…	ネットワークが切れたか止まりました。再試行しています（{0}）。ダウンロード済みの部分は消えません…
+Downloading / 下载中 {0} MB {1} KB/s	Downloading {0} MB {1} KB/s	ダウンロード中 {0} MB {1} KB/s
+下载中 {0} MB {1} KB/s	Downloading {0} MB {1} KB/s	ダウンロード中 {0} MB {1} KB/s
+下载中	Downloading	ダウンロード中
+下载完成	Download complete	ダウンロード完了
+离线包	Offline package	オフラインパッケージ
+安装包就绪	Package ready	パッケージ準備完了
+解压	Unpacking	展開
+启动	Starting	起動
+# 增量更新
+增量更新：读取更新清单	Incremental update: reading the update list	差分アップデート：更新リストを読み込み中
+增量更新：核对本机已有的文件	Incremental update: checking files already on this device	差分アップデート：端末内の既存ファイルを確認中
+只下载有变化的部分；系统镜像较大，要一两分钟	Only changed parts are downloaded; the system image is large and takes a minute or two	変更部分だけをダウンロードします。システムイメージは大きいので 1〜2 分かかります
+增量更新：组装新版本	Incremental update: assembling the new version	差分アップデート：新しいバージョンを組み立て中
+只用核对过的文件	Using verified files only	確認済みのファイルだけを使います
+增量更新：组装新的系统镜像	Incremental update: assembling the new system image	差分アップデート：新しいシステムイメージを組み立て中
+用本机已有的文件；不对就下载整个镜像	Using files already on this device; downloads the whole image if they don't match	端末内の既存ファイルを使います。合わなければイメージ全体をダウンロードします
+增量更新 {0}：{1}（{2} MB）	Incremental update {0}: {1} ({2} MB)	差分アップデート {0}：{1}（{2} MB）
+系统镜像的变化	System image changes	システムイメージの変更分
+系统镜像	System image	システムイメージ
+系统文件	System files	システムファイル
+系统镜像（{0} MB）	System image ({0} MB)	システムイメージ（{0} MB）
+增量补丁 {0} → {1}	Incremental patch {0} → {1}	差分パッチ {0} → {1}
+发现增量补丁 {0} -> {1}（约 {2} bytes）	Found incremental patch {0} -> {1} (about {2} bytes)	差分パッチ {0} -> {1} が見つかりました（約 {2} bytes）
+增量更新完成：{0}	Incremental update complete: {0}	差分アップデート完了：{0}
+增量补丁不可用/失败，回退整包	Incremental patch unavailable or failed, using the full package	差分パッチが使えないか失敗したため、パッケージ全体に切り替えます
+补丁包没装上，改用下面的方式更新	Patch not applied, updating another way	パッチを適用できなかったため、別の方法で更新します
+增量更新：只下载了 {0} MB（整包 {1} MB）	Incremental update: downloaded only {0} MB (full package {1} MB)	差分アップデート：ダウンロードは {0} MB のみ（パッケージ全体は {1} MB）
+# 系统盘扩容
+系统盘空间不够，先扩大到 {0} MB	System disk is too small, expanding to {0} MB first	システムディスクの容量不足のため、先に {0} MB へ拡張します
+在线扩大，不用停 Android，几秒钟	Expands online without stopping Android, takes a few seconds	Android を止めずに拡張します（数秒）
+# == 离线包、校验、解压 ==
+VeraDroid {0} 离线整包	VeraDroid {0} offline package	VeraDroid {0} オフラインパッケージ
+使用离线整包 VeraDroid {0}…	Using the offline package VeraDroid {0}…	オフラインパッケージ VeraDroid {0} を使います…
+从 documents 里的离线包读出来，不用联网	Reading the offline package from documents, no network needed	documents のオフラインパッケージから読み込みます（ネットワーク不要）
+注意：这个离线包是 {0}，官网已经有 {1}。装完以后可以在面板里“检查更新”升到 {2}	Note: this offline package is {0}; the website already has {1}. After installing, use "Check for updates" in the panel to upgrade to {2}	注意：このオフラインパッケージは {0} で、公式サイトにはすでに {1} があります。インストール後、パネルの「アップデートを確認」で {2} に更新できます
+这个离线安装包（{0}）比已装的版本（{1}）旧，没有安装，直接启动已装的版本	This offline package ({0}) is older than the installed version ({1}); not installed, starting the installed version	このオフラインパッケージ（{0}）はインストール済みのバージョン（{1}）より古いため、インストールせずにインストール済みのバージョンを起動します
+要更新请到官网下载最新的离线包，删掉 documents 里旧的 veradroid-legacy-{0}.tar.gz	To update, download the latest offline package from the website and delete the old veradroid-legacy-{0}.tar.gz in documents	更新するには公式サイトから最新のオフラインパッケージをダウンロードし、documents 内の古い veradroid-legacy-{0}.tar.gz を削除してください
+核对下载的文件和服务器上的一模一样	Checking that the download matches the server exactly	ダウンロードしたファイルがサーバー上のものと一致するか確認しています
+核对下载的文件	Checking the download	ダウンロードしたファイルを確認しています
+正在校验 SHA-256…	Verifying SHA-256…	SHA-256 を検証しています…
+SHA-256（第二次）	SHA-256 (second try)	SHA-256（2 回目）
+文件校验没通过：下载的文件损坏，正在重新下载…	Verification failed: the download is corrupted, downloading again…	検証に失敗：ダウンロードしたファイルが壊れています。再ダウンロードしています…
+这是网络传输出错，不是机器的问题	This is a network transfer error, not a device problem	ネットワーク転送のエラーで、端末の問題ではありません
+文件校验没通过，正在从主站重新下载…	Verification failed, downloading again from the main server…	検証に失敗したため、メインサーバーから再ダウンロードしています…
+把安装包解开（不动书和应用）	Unpacking the package (books and apps untouched)	パッケージを展開しています（本とアプリはそのまま）
+正在解压安装包…	Unpacking the package…	パッケージを展開しています…
+# == 系统盘 ==
+创建 {0} 系统盘（{1} MB）	Creating {0} system disk ({1} MB)	{0} システムディスクを作成（{1} MB）
+创建 {0} 系统盘（{1} MB）…	Creating {0} system disk ({1} MB)…	{0} システムディスクを作成しています（{1} MB）…
+只在第一次安装时做；存储慢的机器要几分钟	Only on the first install; takes a few minutes on slow storage	初回インストール時のみ。ストレージが遅い機種では数分かかります
+正在创建 {0} MB 系统镜像（老机型写入较慢，约需 3–6 分钟，请勿断电或重启）…	Creating a {0} MB system image (older models write slowly, about 3–6 min; don't power off or restart)…	{0} MB のシステムイメージを作成しています（旧機種は書き込みが遅く約 3〜6 分。電源を切ったり再起動したりしないでください）…
+把以前的书和账号搬回系统盘…	Moving previous books and accounts back to the system disk…	以前の本とアカウントをシステムディスクに戻しています…
+已清理上次留下的残留空间 {0} MB	Freed {0} MB left over from last time	前回の残りを整理し {0} MB 空けました
+# == 备份 ==
+备份设置和书（约 {0} MB）	Backing up settings and books (about {0} MB)	設定と本をバックアップ（約 {0} MB）
+备份设置和阅读进度（约 {0} MB）	Backing up settings and reading progress (about {0} MB)	設定と読書の進み具合をバックアップ（約 {0} MB）
+书和设置打一个备份包（约 {0} MB）	Packing books and settings into a backup (about {0} MB)	本と設定を 1 つのバックアップにまとめています（約 {0} MB）
+设置、阅读进度和 {0} MB 以内的书；只在本机，装完核对书库	Settings, reading progress and books up to {0} MB; kept on this device, library checked after install	設定・読書の進み具合・{0} MB までの本。この端末内だけに保存し、インストール後にライブラリを確認します
+设置、阅读进度和一部分书（另 {0} 个大文件不动、不备份）；装完核对书库	Settings, reading progress and some books ({0} large files left as is, not backed up); library checked after install	設定・読書の進み具合・一部の本（大きなファイル {0} 個はそのままでバックアップしません）。インストール後にライブラリを確認します
+书不备份（设置里选的“只备份设置和阅读进度”）；装完核对书库	Books not backed up ("Settings and reading progress only" chosen in Settings); library checked after install	本はバックアップしません（設定で「設定と読書の進み具合のみ」を選択）。インストール後にライブラリを確認します
+空间不够做完整备份，这次书不备份；装完核对书库	Not enough space for a full backup, books skipped this time; library checked after install	完全バックアップの容量が足りないため、今回は本をバックアップしません。インストール後にライブラリを確認します
+书不备份；装完核对书库；请勿重启 Kindle	Books not backed up; library checked after install; don't restart the Kindle	本はバックアップしません。インストール後にライブラリを確認します。Kindle を再起動しないでください
+只在本机；装完核对书库；请勿重启 Kindle	Kept on this device; library checked after install; don't restart the Kindle	この端末内だけに保存。インストール後にライブラリを確認します。Kindle を再起動しないでください
+书不备份；装完核对书库	Books not backed up; library checked after install	本はバックアップしません。インストール後にライブラリを確認します
+放得下的书照常备份，其余的书不备份；装完核对书库	Books that fit are backed up, the rest are not; library checked after install	入る分の本はバックアップし、残りはしません。インストール後にライブラリを確認します
+备份超时，已改为轻量备份（约 {0} MB）	Backup timed out, switched to a light backup (about {0} MB)	バックアップがタイムアウトしたため、簡易バックアップに切り替えました（約 {0} MB）
+{0} / {1} MB · 还要约 {2} 分钟 · 已用 {3}	{0} / {1} MB · about {2} min left · {3} elapsed	{0} / {1} MB · 残り約 {2} 分 · 経過 {3}
+备份 {0} MB，还要约 {1} 分钟	Backup {0} MB, about {1} min left	バックアップ {0} MB、残り約 {1} 分
+备份 {0} MB	Backup {0} MB	バックアップ {0} MB
+Backup {0} / 备份	Backup {0}	バックアップ {0}
+Backup timed out, changed to a light backup (books already backed up are kept) / 备份超时，已改为轻量备份（放得下的书照常备份，其余的书不备份）	Backup timed out, changed to a light backup (books that fit are backed up, the rest are not)	バックアップがタイムアウトしたため簡易バックアップに切り替えました（入る分の本はバックアップし、残りはしません）
+备份超时，已改为轻量备份（放得下的书照常备份，其余的书不备份）	Backup timed out, changed to a light backup (books that fit are backed up, the rest are not)	バックアップがタイムアウトしたため簡易バックアップに切り替えました（入る分の本はバックアップし、残りはしません）
+Backup timed out, changed to a light backup / 备份超时，已改为轻量备份（只备份设置和阅读进度，书不备份）	Backup timed out, changed to a light backup (settings and reading progress only, no books)	バックアップがタイムアウトしたため簡易バックアップに切り替えました（設定と読書の進み具合のみ。本はバックアップしません）
+备份超时，已改为轻量备份（只备份设置和阅读进度，书不备份）	Backup timed out, changed to a light backup (settings and reading progress only, no books)	バックアップがタイムアウトしたため簡易バックアップに切り替えました（設定と読書の進み具合のみ。本はバックアップしません）
+Pre-install backup is off (Settings) / 更新前备份已关闭（设置 → 设备与更新 → 更新前备份）：这次不备份。装完照样核对书库，但出了问题无法恢复	Pre-install backup is off (Settings → Device & updates → Pre-update backup): no backup this time. The library is still checked after install, but nothing can be restored if something goes wrong	更新前バックアップはオフです（設定 → 端末とアップデート → 更新前バックアップ）：今回はバックアップしません。インストール後のライブラリ確認は行いますが、問題が起きても復元できません
+更新前备份已关闭（设置 → 设备与更新 → 更新前备份）：这次不备份。装完照样核对书库，但出了问题无法恢复	Pre-install backup is off (Settings → Device & updates → Pre-update backup): no backup this time. The library is still checked after install, but nothing can be restored if something goes wrong	更新前バックアップはオフです（設定 → 端末とアップデート → 更新前バックアップ）：今回はバックアップしません。インストール後のライブラリ確認は行いますが、問題が起きても復元できません
+Not enough space for the pre-install backup ({0} MB), skipped / 空间不够做安装前备份（需要约 {1} MB），跳过备份；安装不会删除任何书或设置	Not enough space for the pre-install backup ({0} MB), skipped; installing won't delete any books or settings	インストール前バックアップの容量が足りないため（約 {0} MB 必要）スキップします。インストールで本や設定が削除されることはありません
+空间不够做安装前备份（需要约 {0} MB），跳过备份；安装不会删除任何书或设置	Not enough space for the pre-install backup (needs about {0} MB), skipped; installing won't delete any books or settings	インストール前バックアップの容量が足りないため（約 {0} MB 必要）スキップします。インストールで本や設定が削除されることはありません
+Not enough space for a full backup, settings and reading progress only / 空间不够做完整备份，这次只备份设置和阅读进度（约 {0} MB），书不备份	Not enough space for a full backup: settings and reading progress only (about {0} MB), no books	完全バックアップの容量が足りないため、今回は設定と読書の進み具合のみ（約 {0} MB）。本はバックアップしません
+空间不够做完整备份，这次只备份设置和阅读进度（约 {0} MB），书不备份	Not enough space for a full backup: settings and reading progress only (about {0} MB), no books	完全バックアップの容量が足りないため、今回は設定と読書の進み具合のみ（約 {0} MB）。本はバックアップしません
+Not enough space for a full backup, settings and reading progress only ({0} MB), do NOT restart / 空间不够做完整备份，只备份设置和阅读进度（约 {1} MB），书不备份，请勿重启 Kindle	Not enough space for a full backup: settings and reading progress only ({0} MB), no books. Don't restart the Kindle	完全バックアップの容量が足りないため、設定と読書の進み具合のみ（約 {0} MB）。本はバックアップしません。Kindle を再起動しないでください
+空间不够做完整备份，只备份设置和阅读进度（约 {0} MB），书不备份，请勿重启 Kindle	Not enough space for a full backup: settings and reading progress only (about {0} MB), no books. Don't restart the Kindle	完全バックアップの容量が足りないため、設定と読書の進み具合のみ（約 {0} MB）。本はバックアップしません。Kindle を再起動しないでください
+Backing up settings and reading progress ({0} MB), do NOT restart / 正在备份设置和阅读进度（约 {1} MB，书不备份），请勿重启 Kindle	Backing up settings and reading progress ({0} MB, no books). Don't restart the Kindle	設定と読書の進み具合をバックアップしています（約 {0} MB、本は対象外）。Kindle を再起動しないでください
+正在备份设置和阅读进度（约 {0} MB，书不备份），请勿重启 Kindle	Backing up settings and reading progress (about {0} MB, no books). Don't restart the Kindle	設定と読書の進み具合をバックアップしています（約 {0} MB、本は対象外）。Kindle を再起動しないでください
+Backing up settings and books ({0} MB), do NOT restart / 正在备份设置和书（约 {1} MB），请勿重启 Kindle	Backing up settings and books ({0} MB). Don't restart the Kindle	設定と本をバックアップしています（約 {0} MB）。Kindle を再起動しないでください
+正在备份设置和书（约 {0} MB），请勿重启 Kindle	Backing up settings and books (about {0} MB). Don't restart the Kindle	設定と本をバックアップしています（約 {0} MB）。Kindle を再起動しないでください
+Some files changed during the backup, backing up again / 备份时有文件正被 Kindle 改动，重新挑选文件再备份一次…	Some files changed during the backup, backing up again…	バックアップ中に Kindle がファイルを変更したため、選び直してもう一度バックアップします…
+备份时有文件正被 Kindle 改动，重新挑选文件再备份一次…	Some files were changed by the Kindle during the backup, backing up again…	バックアップ中に Kindle がファイルを変更したため、選び直してもう一度バックアップします…
+Pre-install backup failed, installing anyway / 安装前备份失败（见 veradroid/logs/install-detail.log），继续安装；安装不会删除任何书或设置	Pre-install backup failed (see veradroid/logs/install-detail.log), installing anyway; installing won't delete any books or settings	インストール前バックアップに失敗しました（veradroid/logs/install-detail.log 参照）。インストールを続けます。本や設定が削除されることはありません
+安装前备份失败（见 veradroid/logs/install-detail.log），继续安装；安装不会删除任何书或设置	Pre-install backup failed (see veradroid/logs/install-detail.log), installing anyway; installing won't delete any books or settings	インストール前バックアップに失敗しました（veradroid/logs/install-detail.log 参照）。インストールを続けます。本や設定が削除されることはありません
+从安装前的备份恢复 {0} 个缺失文件…	Restoring {0} missing files from the pre-install backup…	インストール前のバックアップから不足ファイル {0} 個を復元しています…
+# == 安装 / 启动 / 完成 ==
+先退出正在运行的 VeraDroid（正在安装更新）…	Closing the running VeraDroid first (installing an update)…	実行中の VeraDroid を先に終了します（アップデートをインストール中）…
+Android 系统（约 1–3 分钟）	Android system (about 1–3 min)	Android システム（約 1〜3 分）
+Android 系统（约 1–5 分钟）	Android system (about 1–5 min)	Android システム（約 1〜5 分）
+书、应用和账号都保留	Books, apps and accounts are kept	本・アプリ・アカウントはそのままです
+书、应用和账号都保留；请勿重启 Kindle	Books, apps and accounts are kept; don't restart the Kindle	本・アプリ・アカウントはそのままです。Kindle を再起動しないでください
+正在安装 Android 系统（约 1–3 分钟）…	Installing the Android system (about 1–3 min)…	Android システムをインストールしています（約 1〜3 分）…
+Installing Android, do NOT restart the Kindle (1-5 min) / 正在安装 Android 系统，请勿重启 Kindle（约 1–5 分钟）	Installing Android, don't restart the Kindle (about 1–5 min)	Android システムをインストールしています。Kindle を再起動しないでください（約 1〜5 分）
+正在安装 Android 系统，请勿重启 Kindle（约 1–5 分钟）	Installing Android, don't restart the Kindle (about 1–5 min)	Android システムをインストールしています。Kindle を再起動しないでください（約 1〜5 分）
+Android system / 安装系统	Android system	Android システム
+完成：VeraDroid {0}	Done: VeraDroid {0}	完了：VeraDroid {0}
+下次点“VeraDroid 启动”时生效	Takes effect next time you tap "VeraDroid 启动" (Launch)	次に「VeraDroid 启动」（起動）をタップしたときに反映されます
+更新完成：下次点“VeraDroid 启动”时生效	Update complete: takes effect next time you tap "VeraDroid 启动" (Launch)	更新完了：次に「VeraDroid 启动」（起動）をタップしたときに反映されます
+第一次开机要优化应用，可能要几分钟；接下来是开机画面	The first boot optimizes apps and may take a few minutes; the boot screen comes next	初回起動ではアプリを最適化するため数分かかることがあります。次は起動画面です
+正在启动新版本，第一次开机要优化应用，可能要几分钟	Starting the new version; the first boot optimizes apps and may take a few minutes	新しいバージョンを起動しています。初回起動ではアプリを最適化するため数分かかることがあります
+正在启动 VeraDroid…	Starting VeraDroid…	VeraDroid を起動しています…
+直接启动…	Starting directly…	そのまま起動します…
+# == 版本判断、检查 ==
+已安装 VeraDroid {0}，完整性检查通过，无需重装	VeraDroid {0} is installed and passed the integrity check, no reinstall needed	VeraDroid {0} はインストール済みで整合性チェックに合格しました。再インストールは不要です
+本机 {0} 不低于服务器 {1}，跳过重装	This device's {0} is not older than the server's {1}, skipping reinstall	この端末の {0} はサーバーの {1} より古くないため、再インストールをスキップします
+检测到 VeraDroid {0}，服务器最新 {1}，开始升级…	Found VeraDroid {0}, latest on the server is {1}, upgrading…	VeraDroid {0} を検出、サーバーの最新は {1}。アップグレードを開始します…
+已有完整安装 VeraDroid {0}，但暂时无法查询服务器；保留现有安装	VeraDroid {0} is fully installed, but the server can't be reached right now; keeping the current install	VeraDroid {0} は完全にインストール済みですが、今はサーバーを確認できません。現在のインストールをそのまま使います
+已有安装但版本未知，执行完整重装以确认版本	Existing install with unknown version, doing a full reinstall to confirm it	既存のインストールのバージョンが不明なため、完全に再インストールして確認します
+检测到已有安装但不完整，开始修复安装…	Existing install is incomplete, repairing…	既存のインストールが不完全なため、修復インストールを開始します…
+VD_FACTORY=1：强制完整安装	VD_FACTORY=1: forcing a full install	VD_FACTORY=1：完全インストールを強制します
+自检通过：model={0} firmware={1} framebuffer={2}	Self-check passed: model={0} firmware={1} framebuffer={2}	セルフチェック合格：model={0} firmware={1} framebuffer={2}
+未下载、未安装（VD_DRY_RUN=1）	Nothing downloaded or installed (VD_DRY_RUN=1)	ダウンロードもインストールもしていません（VD_DRY_RUN=1）
+等待 Kindle 界面启动完成…	Waiting for the Kindle UI to finish starting…	Kindle の画面が起動し終わるのを待っています…
+老机型：请改用官网“老机型安装”脚本，本机未改动	Older model: use the "Legacy install" script from the website instead; nothing on this device was changed	旧機種：公式サイトの「旧機種インストール」スクリプトを使ってください。この端末は変更していません
+这台 Kindle 是 {0}（实验机型）：请改用“VeraDroid 安装（在线，实验机型）”（VeraDroid-Experimental.sh）（离线：VeraDroid-Offline-Experimental.zip）	This Kindle is a {0} (experimental model): use "VeraDroid 安装（在线，实验机型）" (Install, online, experimental) (VeraDroid-Experimental.sh) instead (offline: VeraDroid-Offline-Experimental.zip)	この Kindle は {0}（実験機種）です：「VeraDroid 安装（在线，实验机型）」（インストール・オンライン・実験機種）（VeraDroid-Experimental.sh）を使ってください（オフライン：VeraDroid-Offline-Experimental.zip）
+这台 Kindle 是 {0}（实验机型）：请改用“VeraDroid 安装（实验机型）”脚本	This Kindle is a {0} (experimental model): use the "VeraDroid 安装（实验机型）" (Install, experimental) script instead	この Kindle は {0}（実験機種）です：「VeraDroid 安装（实验机型）」（インストール・実験機種）スクリプトを使ってください
+这台 Kindle 的机型只在模拟器上验证过：请用“VeraDroid 安装（实验机型）”，看完屏幕上的说明后再点一次确认	This Kindle model has only been tested in an emulator: use "VeraDroid 安装（实验机型）" (Install, experimental), read the on-screen notes, then tap again to confirm	この Kindle の機種はエミュレーターでしか確認していません：「VeraDroid 安装（实验机型）」（インストール・実験機種）を使い、画面の説明を読んでからもう一度タップして確定してください
+这台 Kindle（{0}）还在模拟器里测试，暂时不能安装。什么都没有改动	This Kindle ({0}) is still being tested in an emulator and can't be installed yet. Nothing was changed	この Kindle（{0}）はまだエミュレーターでテスト中のため、今はインストールできません。何も変更していません
+没认出的机型	unrecognized model	認識できない機種
+VD_CLASS={0} 和这台 Kindle 的类别（{1}）不一致，不装	VD_CLASS={0} doesn't match this Kindle's class ({1}), not installing	VD_CLASS={0} がこの Kindle の分類（{1}）と一致しないため、インストールしません
+未知	unknown	不明
+# == 状态（给桌面的卡片） ==
+等你离开 Android 再装	Will install after you leave Android	Android を離れてからインストールします
+Android 正在用，半小时后再来	Android is in use, will try again in 30 minutes	Android を使用中のため、30 分後に再試行します
+安装被中断（代码 {0}）	Install interrupted (code {0})	インストールが中断されました（コード {0}）
+什么都没有改动的步骤可以直接再点一次更新；日志在 veradroid/logs/install.log	If nothing was changed yet, just tap update again; log: veradroid/logs/install.log	まだ何も変更していない段階なら、もう一度更新をタップしてください。ログ：veradroid/logs/install.log
+已更新到 {0}	Updated to {0}	{0} に更新しました
+已是最新版本 {0}	Already up to date ({0})	最新バージョンです（{0}）
+暂时查不到服务器上的版本	Can't check the server version right now	今はサーバーのバージョンを確認できません
+现有的 {0} 保持不变	The current {0} is unchanged	現在の {0} はそのままです
+数据、书架、绑定账号都保留	Data, shelves and linked accounts are kept	データ・本棚・連携アカウントはそのままです
+书和 Kindle 的设置都没有动	Books and Kindle settings were not touched	本と Kindle の設定は変更していません
+更新没有装上	Update not installed	アップデートをインストールできませんでした
+安装器意外退出（被结束或出错），旧版本没有改动；日志在 veradroid/logs/install-detail.log	The installer quit unexpectedly (stopped or failed); the old version is unchanged. Log: veradroid/logs/install-detail.log	インストーラーが予期せず終了しました（強制終了またはエラー）。旧バージョンは変更していません。ログ：veradroid/logs/install-detail.log
+# == 失败画面：标题 ==
+连不上 VeraDroid 服务器	Cannot reach the VeraDroid server	VeraDroid サーバーに接続できません
+网络太慢，下载超时	Network too slow, download timed out	ネットワークが遅すぎてダウンロードがタイムアウト
+下载的文件损坏	Downloaded file is corrupted	ダウンロードしたファイルが破損
+存储空间不够	Not enough storage	ストレージ不足
+安装出错（机器这边）	Install error (on the device)	インストールエラー（端末側）
+# == 失败画面：说明（每行一个键） ==
+没连 Wi-Fi。	No Wi-Fi.	Wi-Fi に接続されていません。
+在 Kindle 的 设置 → Wi-Fi 里连上网络，再点一次安装。	Connect in Kindle Settings → Wi-Fi, then tap install again.	Kindle の 設定 → Wi-Fi でネットワークに接続し、もう一度インストールをタップしてください。
+Wi-Fi 连上了，但上不了网（域名解析失败）。不是机器的问题。	Wi-Fi is connected but there's no internet (DNS failed). Not a device problem.	Wi-Fi は接続済みですが、インターネットにつながりません（DNS 失敗）。端末の問題ではありません。
+换个 Wi-Fi 或手机热点再试；还不行在 veradroid/network.conf 里写 VD_DNS=223.5.5.5。	Try another Wi-Fi or a phone hotspot; if that fails, add VD_DNS=223.5.5.5 to veradroid/network.conf.	別の Wi-Fi かスマートフォンのテザリングで再試行してください。だめなら veradroid/network.conf に VD_DNS=223.5.5.5 と書いてください。
+连不上 VeraDroid 服务器（可能被墙，或服务器在维护）。不是机器的问题。	Cannot reach the VeraDroid server (possibly blocked, or under maintenance). Not a device problem.	VeraDroid サーバーに接続できません（ブロックまたはメンテナンス中の可能性）。端末の問題ではありません。
+过一会儿再试、换个网络，或改用离线整包（官网下载，电脑拷进 Kindle 的 documents）。	Try again later or on another network, or use the offline package (download from the website, copy into the Kindle's documents from a computer).	しばらくしてから再試行するか、別のネットワークを使うか、オフラインパッケージを使ってください（公式サイトからダウンロードし、パソコンから Kindle の documents にコピー）。
+网络太慢，下载超时了。不是机器的问题。	Network too slow, the download timed out. Not a device problem.	ネットワークが遅すぎてダウンロードがタイムアウトしました。端末の問題ではありません。
+换个网络再点一次安装（下了一半的不会保留，要重新下）；或改用离线整包。	Switch networks and tap install again (the partial download is not kept and starts over); or use the offline package.	別のネットワークでもう一度インストールをタップしてください（途中までのダウンロードは残らず、最初からやり直します）。またはオフラインパッケージを使ってください。
+下载的文件损坏（重下过一次还是不对），多半是网络传输出错。	The downloaded file is corrupted (still wrong after one retry), most likely a network transfer error.	ダウンロードしたファイルが破損しています（1 回再ダウンロードしても不一致）。ネットワーク転送のエラーと思われます。
+换个网络再试，或改用离线整包。	Try another network, or use the offline package.	別のネットワークで再試行するか、オフラインパッケージを使ってください。
+离线安装包拷坏了（校验没通过），不是网络的问题。	The offline package was damaged when copied (verification failed). Not a network problem.	オフラインパッケージがコピー時に壊れています（検証に失敗）。ネットワークの問題ではありません。
+重新下载离线包，把里面的文件全部拷进 documents，拷完先安全弹出 USB 再点安装。	Download the offline package again, copy all its files into documents, safely eject USB, then tap install.	オフラインパッケージを再ダウンロードし、中のファイルをすべて documents にコピーしてください。コピー後に USB を安全に取り外してからインストールをタップしてください。
+Kindle 存储空间不够。	Not enough storage on the Kindle.	Kindle のストレージが足りません。
+删掉一些书或文件，留出空间后再点一次安装。什么都没有删除。	Delete some books or files to free space, then tap install again. Nothing was deleted.	本やファイルを削除して空きを作ってから、もう一度インストールをタップしてください。何も削除していません。
+机器这边出了问题（详细原因在日志里）。	Something went wrong on the device (details in the log).	端末側で問題が起きました（詳しい原因はログにあります）。
+长按电源键重启 Kindle 后再点一次安装；还不行请把两个日志发给我们。	Hold the power button to restart the Kindle, then tap install again; if it still fails, send us both logs.	電源ボタン長押しで Kindle を再起動してから、もう一度インストールをタップしてください。それでもだめなら 2 つのログを送ってください。
+详细办法：veradroid.wenjin.jp/err/{0}	Details: veradroid.wenjin.jp/err/{0}	詳しい対処法：veradroid.wenjin.jp/err/{0}
+已自动上传日志，编号 {0}：反馈时写上这个编号就行	Logs uploaded automatically, ID {0}: just include this ID in your feedback	ログを自動でアップロードしました。番号 {0}：フィードバックにこの番号を書いてください
+日志：veradroid/logs/install.log、install-detail.log	Logs: veradroid/logs/install.log, install-detail.log	ログ：veradroid/logs/install.log、install-detail.log
+原因：空间不够，无法下载安装包：需要约 {0} MB（安装包+余量），下载目录只剩 {1} MB；用户存储(/mnt/base-us)只剩 {2} MB。没有改动任何文件，请清理空间后重试	Reason: Not enough space to download the package: needs about {0} MB (package + margin), only {1} MB left in the download folder; only {2} MB left in user storage (/mnt/base-us). No files were changed; free some space and try again	原因：容量不足でパッケージをダウンロードできません：約 {0} MB 必要（パッケージ＋余裕分）、ダウンロード先の残りは {1} MB、ユーザーストレージ（/mnt/base-us）の残りは {2} MB。ファイルは何も変更していません。空きを作ってから再試行してください
+原因：空间不够，无法下载安装包：需要约 {0} MB（安装包+余量），下载目录只剩 {1} MB。没有改动任何文件，请清理空间后重试	Reason: Not enough space to download the package: needs about {0} MB (package + margin), only {1} MB left in the download folder. No files were changed; free some space and try again	原因：容量不足でパッケージをダウンロードできません：約 {0} MB 必要（パッケージ＋余裕分）、ダウンロード先の残りは {1} MB。ファイルは何も変更していません。空きを作ってから再試行してください
+原因：空间不够，无法下载安装包：需要约 {0} MB（安装包+余量），用户存储(/mnt/base-us)只剩 {1} MB。没有改动任何文件，请清理空间后重试	Reason: Not enough space to download the package: needs about {0} MB (package + margin), only {1} MB left in user storage (/mnt/base-us). No files were changed; free some space and try again	原因：容量不足でパッケージをダウンロードできません：約 {0} MB 必要（パッケージ＋余裕分）、ユーザーストレージ（/mnt/base-us）の残りは {1} MB。ファイルは何も変更していません。空きを作ってから再試行してください
+原因：下载目录只剩 {0} MB；用户存储(/mnt/base-us)只剩 {1} MB	Reason: only {0} MB left in the download folder; only {1} MB left in user storage (/mnt/base-us)	原因：ダウンロード先の残りは {0} MB、ユーザーストレージ（/mnt/base-us）の残りは {1} MB
+原因：下载目录只剩 {0} MB	Reason: only {0} MB left in the download folder	原因：ダウンロード先の残りは {0} MB
+原因：用户存储(/mnt/base-us)只剩 {0} MB	Reason: only {0} MB left in user storage (/mnt/base-us)	原因：ユーザーストレージ（/mnt/base-us）の残りは {0} MB
+原因：系统盘空间不够：这次更新需要约 {0} MB，系统盘里只有 {1} MB（Kindle 剩余空间只有 {2} MB）。还没有下载和备份，什么都没改。可以在 设置 → 存储空间 里把系统盘扩大，或删掉不用的应用后再更新	Reason: System disk too small: this update needs about {0} MB, the system disk has only {1} MB (only {2} MB free on the Kindle). Nothing downloaded or backed up yet, nothing changed. Expand the system disk in Settings → Storage, or remove unused apps, then update	原因：システムディスクの容量不足：今回の更新には約 {0} MB 必要ですが、空きは {1} MB だけです（Kindle の空きは {2} MB だけ）。まだダウンロードもバックアップもしておらず、何も変更していません。設定 → ストレージ でシステムディスクを拡張するか、使わないアプリを削除してから更新してください
+原因：系统盘空间不够：这次更新需要约 {0} MB，系统盘里只有 {1} MB（{2}）。还没有下载和备份，什么都没改。可以在 设置 → 存储空间 里把系统盘扩大，或删掉不用的应用后再更新	Reason: System disk too small: this update needs about {0} MB, the system disk has only {1} MB ({2}). Nothing downloaded or backed up yet, nothing changed. Expand the system disk in Settings → Storage, or remove unused apps, then update	原因：システムディスクの容量不足：今回の更新には約 {0} MB 必要ですが、空きは {1} MB だけです（{2}）。まだダウンロードもバックアップもしておらず、何も変更していません。設定 → ストレージ でシステムディスクを拡張するか、使わないアプリを削除してから更新してください
+原因：Kindle 剩余空间只有 {0} MB	Reason: only {0} MB free on the Kindle	原因：Kindle の空きは {0} MB だけ
+原因：{0} 下面还有挂载（上次的 VeraDroid 没有停干净）。为了不误删 Kindle 的书，安装已停止：请重启 Kindle 后再装	Reason: {0} still has mounts under it (VeraDroid didn't stop cleanly last time). Install stopped to avoid deleting Kindle books by mistake: restart the Kindle, then install	原因：{0} の下にまだマウントがあります（前回 VeraDroid が正しく停止していません）。Kindle の本を誤って削除しないようインストールを中止しました：Kindle を再起動してからインストールしてください
+原因：固件 {0} 太旧；VeraDroid 需要 {1} 或更新	Reason: Firmware {0} is too old; VeraDroid needs {1} or later	原因：ファームウェア {0} は古すぎます。VeraDroid には {1} 以降が必要です
+原因：这台 Kindle 的内核（{0}）没有 binder，VeraDroid 不能运行；本机未改动	Reason: This Kindle's kernel ({0}) has no binder, so VeraDroid can't run; nothing on this device was changed	原因：この Kindle のカーネル（{0}）には binder がないため VeraDroid は動きません。この端末は変更していません
+原因：这台 Kindle 的固件（{0}）内核还没有适配，暂时不能安装（不是 Wi-Fi 或空间问题，什么都没有改动）。请把这条信息发给我们：{1}	Reason: This Kindle's firmware ({0}) kernel isn't supported yet and can't be installed for now (not a Wi-Fi or storage problem; nothing was changed). Please send us this info: {1}	原因：この Kindle のファームウェア（{0}）のカーネルはまだ未対応のため、今はインストールできません（Wi-Fi や容量の問題ではなく、何も変更していません）。次の情報を送ってください：{1}
+原因：缺少命令 {0}	Reason: Missing command {0}	原因：コマンド {0} がありません
+原因：/mnt/base-us 是 {0}，不能保存 Android 的符号链接	Reason: /mnt/base-us is {0} and can't store Android's symlinks	原因：/mnt/base-us は {0} のため、Android のシンボリックリンクを保存できません
+原因：Kindle 空间不够：至少需要约 {0} MB，现在只有 {1} MB	Reason: Not enough space on the Kindle: needs at least about {0} MB, only {1} MB free	原因：Kindle の容量不足：少なくとも約 {0} MB 必要ですが、空きは {1} MB だけです
+原因：mkfs.{0} 失败	Reason: mkfs.{0} failed	原因：mkfs.{0} に失敗しました
+原因：系统镜像下载失败（curl {0}）。什么都没有改动	Reason: System image download failed (curl {0}). Nothing was changed	原因：システムイメージのダウンロードに失敗しました（curl {0}）。何も変更していません
+原因：系统镜像下载失败（curl {0}）	Reason: System image download failed (curl {0})	原因：システムイメージのダウンロードに失敗しました（curl {0}）
+原因：安装包下载失败（curl {0}）	Reason: Package download failed (curl {0})	原因：パッケージのダウンロードに失敗しました（curl {0}）
+原因：下载不完整（{0} bytes）	Reason: Download incomplete ({0} bytes)	原因：ダウンロードが不完全です（{0} bytes）
+原因：这个安装包不是老机型用的。这台 Kindle（内核 {0}）请用 VeraDroid-Offline-Legacy.zip / This package is not for older Kindles: use VeraDroid-Offline-Legacy.zip on this Kindle	Reason: This package is not for older Kindles: use VeraDroid-Offline-Legacy.zip on this Kindle (kernel {0})	原因：このパッケージは旧機種用ではありません。この Kindle（カーネル {0}）では VeraDroid-Offline-Legacy.zip を使ってください
+原因：这个离线包是老机型（PW2 / PW3 / Voyage / PW4 / Oasis）用的，这台 Kindle（内核 {0}）不能装，本机未改动。PW6 / Colorsoft 请用 VeraDroid-Offline.zip，PW5 / KT5 / KT6 / Scribe 请用 VeraDroid-Offline-Experimental.zip / This package is for older Kindles (Legacy) and cannot be installed here; nothing was changed. Use VeraDroid-Offline.zip (PW6 / Colorsoft) or VeraDroid-Offline-Experimental.zip (PW5 / KT5 / KT6 / Scribe)	Reason: This package is for older Kindles (Legacy) and can't be installed on this Kindle (kernel {0}); nothing was changed. Use VeraDroid-Offline.zip (PW6 / Colorsoft) or VeraDroid-Offline-Experimental.zip (PW5 / KT5 / KT6 / Scribe)	原因：このパッケージは旧機種（PW2 / PW3 / Voyage / PW4 / Oasis）用で、この Kindle（カーネル {0}）にはインストールできません。何も変更していません。PW6 / Colorsoft は VeraDroid-Offline.zip、PW5 / KT5 / KT6 / Scribe は VeraDroid-Offline-Experimental.zip を使ってください
+原因：这个安装包是老机型（PW2 / PW3 / Voyage / PW4 / Oasis）用的，这台 Kindle（内核 {0}）不能装，本机未改动。PW6 / Colorsoft 请用 VeraDroid-Offline.zip，PW5 / KT5 / KT6 / Scribe 请用 VeraDroid-Offline-Experimental.zip / This package is for older Kindles (Legacy) and cannot be installed here; nothing was changed. Use VeraDroid-Offline.zip (PW6 / Colorsoft) or VeraDroid-Offline-Experimental.zip (PW5 / KT5 / KT6 / Scribe)	Reason: This package is for older Kindles (Legacy) and can't be installed on this Kindle (kernel {0}); nothing was changed. Use VeraDroid-Offline.zip (PW6 / Colorsoft) or VeraDroid-Offline-Experimental.zip (PW5 / KT5 / KT6 / Scribe)	原因：このパッケージは旧機種（PW2 / PW3 / Voyage / PW4 / Oasis）用で、この Kindle（カーネル {0}）にはインストールできません。何も変更していません。PW6 / Colorsoft は VeraDroid-Offline.zip、PW5 / KT5 / KT6 / Scribe は VeraDroid-Offline-Experimental.zip を使ってください
+原因：这个安装包的系统是给“{0}”类机型编的，这台 Kindle 是“{1}”类，不能装	Reason: This package's system is built for "{0}" class models; this Kindle is "{1}" class, can't install	原因：このパッケージのシステムは「{0}」系の機種向けです。この Kindle は「{1}」系のため、インストールできません
+原因：空间不够：安装需要约 {0} MB，现在只有 {1} MB。什么都没有删除	Reason: Not enough space: install needs about {0} MB, only {1} MB free. Nothing was deleted	原因：容量不足：インストールには約 {0} MB 必要ですが、空きは {1} MB だけです。何も削除していません
+原因：空间不够做书库备份（需要约 {0} MB）。什么都没有改动；请先把一些书拷到电脑上再装	Reason: Not enough space to back up the library (needs about {0} MB). Nothing was changed; copy some books to a computer first, then install	原因：ライブラリのバックアップに必要な容量がありません（約 {0} MB 必要）。何も変更していません。先に本の一部をパソコンにコピーしてからインストールしてください
+原因：安装前的书库备份没做成（{0}），为了安全没有继续。什么都没有改动，旧版本照常用；可以过一会儿再点一次更新，或用离线包安装	Reason: The pre-install library backup failed ({0}), so the install stopped for safety. Nothing was changed and the old version still works; tap update again later, or install with the offline package	原因：インストール前のライブラリのバックアップに失敗したため（{0}）、安全のため中止しました。何も変更しておらず、旧バージョンはそのまま使えます。しばらくしてからもう一度更新をタップするか、オフラインパッケージでインストールしてください
+原因：{0}	Reason: {0}	原因：{0}
+# 老机型失败提示（一行）
+没连 Wi-Fi：请在 Kindle 的 设置 → Wi-Fi 里连上网络后重试	No Wi-Fi: connect in Kindle Settings → Wi-Fi and try again	Wi-Fi 未接続：Kindle の 設定 → Wi-Fi でネットワークに接続してから再試行してください
+Wi-Fi 上不了网（域名解析失败）：换个 Wi-Fi 或手机热点再试	No internet on this Wi-Fi (DNS failed): try another Wi-Fi or a phone hotspot	Wi-Fi でインターネットにつながりません（DNS 失敗）：別の Wi-Fi かスマートフォンのテザリングで再試行してください
+连不上 VeraDroid 服务器：过一会儿再试、换个网络，或改用离线整包	Cannot reach the VeraDroid server: try again later or on another network, or use the offline package	VeraDroid サーバーに接続できません：しばらくしてから再試行するか、別のネットワークかオフラインパッケージを使ってください
+网络太慢或下载失败：换个网络再试，或改用离线整包	Network too slow or download failed: try another network, or use the offline package	ネットワークが遅いかダウンロードに失敗しました：別のネットワークで再試行するか、オフラインパッケージを使ってください
+下载的文件损坏：换个网络再试，或改用离线整包	Downloaded file is corrupted: try another network, or use the offline package	ダウンロードしたファイルが破損しています：別のネットワークで再試行するか、オフラインパッケージを使ってください
+离线安装包拷坏了：重新下载并拷进 documents，拷完先安全弹出 USB	Offline package damaged when copied: download it again, copy into documents, then safely eject USB	オフラインパッケージがコピー時に壊れています：再ダウンロードして documents にコピーし、USB を安全に取り外してください
+Kindle 存储空间不够：清理一些书或文件后重试	Not enough storage on the Kindle: delete some books or files and try again	Kindle のストレージ不足：本やファイルを整理してから再試行してください
+这个固件的内核还没适配（不是 Wi-Fi / 空间）：请把屏幕上的内核信息发给我们	This firmware's kernel isn't supported yet (not Wi-Fi or storage): send us the kernel info shown on screen	このファームウェアのカーネルはまだ未対応です（Wi-Fi や容量の問題ではありません）：画面のカーネル情報を送ってください
+这台机器这边出了问题（原因在上一行和 veradroid/logs/install.log）；按电源键回到原生后重试，还不行把日志发给我们	Something went wrong on this device (reason on the line above and in veradroid/logs/install.log); press the power button to return to the Kindle UI and retry, and send us the log if it still fails	この端末側で問題が起きました（原因は 1 行上と veradroid/logs/install.log）。電源ボタンで Kindle 本来の画面に戻ってから再試行し、それでもだめならログを送ってください
+Update/install failed, nothing changed / 安装失败（代码 {0}）：空间不够，无法下载安装包：需要约 {1} MB（安装包+余量），下载目录只剩 {2} MB；用户存储(/mnt/base-us)只剩 {3} MB。没有改动任何文件，请清理空间后重试	Install failed (code {0}), nothing changed: Not enough space to download the package: needs about {1} MB (package + margin), only {2} MB left in the download folder; only {3} MB left in user storage (/mnt/base-us). No files were changed; free some space and try again	インストール失敗（コード {0}）、何も変更していません：容量不足でパッケージをダウンロードできません：約 {1} MB 必要（パッケージ＋余裕分）、ダウンロード先の残りは {2} MB、ユーザーストレージ（/mnt/base-us）の残りは {3} MB。ファイルは何も変更していません。空きを作ってから再試行してください
+Update/install failed, nothing changed / 安装失败（代码 {0}）：空间不够，无法下载安装包：需要约 {1} MB（安装包+余量），下载目录只剩 {2} MB。没有改动任何文件，请清理空间后重试	Install failed (code {0}), nothing changed: Not enough space to download the package: needs about {1} MB (package + margin), only {2} MB left in the download folder. No files were changed; free some space and try again	インストール失敗（コード {0}）、何も変更していません：容量不足でパッケージをダウンロードできません：約 {1} MB 必要（パッケージ＋余裕分）、ダウンロード先の残りは {2} MB。ファイルは何も変更していません。空きを作ってから再試行してください
+Update/install failed, nothing changed / 安装失败（代码 {0}）：空间不够，无法下载安装包：需要约 {1} MB（安装包+余量），用户存储(/mnt/base-us)只剩 {2} MB。没有改动任何文件，请清理空间后重试	Install failed (code {0}), nothing changed: Not enough space to download the package: needs about {1} MB (package + margin), only {2} MB left in user storage (/mnt/base-us). No files were changed; free some space and try again	インストール失敗（コード {0}）、何も変更していません：容量不足でパッケージをダウンロードできません：約 {1} MB 必要（パッケージ＋余裕分）、ユーザーストレージ（/mnt/base-us）の残りは {2} MB。ファイルは何も変更していません。空きを作ってから再試行してください
+Update/install failed, nothing changed / 安装失败（代码 {0}）：下载目录只剩 {1} MB；用户存储(/mnt/base-us)只剩 {2} MB	Install failed (code {0}), nothing changed: only {1} MB left in the download folder; only {2} MB left in user storage (/mnt/base-us)	インストール失敗（コード {0}）、何も変更していません：ダウンロード先の残りは {1} MB、ユーザーストレージ（/mnt/base-us）の残りは {2} MB
+Update/install failed, nothing changed / 安装失败（代码 {0}）：下载目录只剩 {1} MB	Install failed (code {0}), nothing changed: only {1} MB left in the download folder	インストール失敗（コード {0}）、何も変更していません：ダウンロード先の残りは {1} MB
+Update/install failed, nothing changed / 安装失败（代码 {0}）：用户存储(/mnt/base-us)只剩 {1} MB	Install failed (code {0}), nothing changed: only {1} MB left in user storage (/mnt/base-us)	インストール失敗（コード {0}）、何も変更していません：ユーザーストレージ（/mnt/base-us）の残りは {1} MB
+Update/install failed, nothing changed / 安装失败（代码 {0}）：系统盘空间不够：这次更新需要约 {1} MB，系统盘里只有 {2} MB（Kindle 剩余空间只有 {3} MB）。还没有下载和备份，什么都没改。可以在 设置 → 存储空间 里把系统盘扩大，或删掉不用的应用后再更新	Install failed (code {0}), nothing changed: System disk too small: this update needs about {1} MB, the system disk has only {2} MB (only {3} MB free on the Kindle). Nothing downloaded or backed up yet, nothing changed. Expand the system disk in Settings → Storage, or remove unused apps, then update	インストール失敗（コード {0}）、何も変更していません：システムディスクの容量不足：今回の更新には約 {1} MB 必要ですが、空きは {2} MB だけです（Kindle の空きは {3} MB だけ）。まだダウンロードもバックアップもしておらず、何も変更していません。設定 → ストレージ でシステムディスクを拡張するか、使わないアプリを削除してから更新してください
+Update/install failed, nothing changed / 安装失败（代码 {0}）：系统盘空间不够：这次更新需要约 {1} MB，系统盘里只有 {2} MB（{3}）。还没有下载和备份，什么都没改。可以在 设置 → 存储空间 里把系统盘扩大，或删掉不用的应用后再更新	Install failed (code {0}), nothing changed: System disk too small: this update needs about {1} MB, the system disk has only {2} MB ({3}). Nothing downloaded or backed up yet, nothing changed. Expand the system disk in Settings → Storage, or remove unused apps, then update	インストール失敗（コード {0}）、何も変更していません：システムディスクの容量不足：今回の更新には約 {1} MB 必要ですが、空きは {2} MB だけです（{3}）。まだダウンロードもバックアップもしておらず、何も変更していません。設定 → ストレージ でシステムディスクを拡張するか、使わないアプリを削除してから更新してください
+Update/install failed, nothing changed / 安装失败（代码 {0}）：Kindle 剩余空间只有 {1} MB	Install failed (code {0}), nothing changed: only {1} MB free on the Kindle	インストール失敗（コード {0}）、何も変更していません：Kindle の空きは {1} MB だけ
+Update/install failed, nothing changed / 安装失败（代码 {0}）：{1} 下面还有挂载（上次的 VeraDroid 没有停干净）。为了不误删 Kindle 的书，安装已停止：请重启 Kindle 后再装	Install failed (code {0}), nothing changed: {1} still has mounts under it (VeraDroid didn't stop cleanly last time). Install stopped to avoid deleting Kindle books by mistake: restart the Kindle, then install	インストール失敗（コード {0}）、何も変更していません：{1} の下にまだマウントがあります（前回 VeraDroid が正しく停止していません）。Kindle の本を誤って削除しないようインストールを中止しました：Kindle を再起動してからインストールしてください
+Update/install failed, nothing changed / 安装失败（代码 {0}）：固件 {1} 太旧；VeraDroid 需要 {2} 或更新	Install failed (code {0}), nothing changed: Firmware {1} is too old; VeraDroid needs {2} or later	インストール失敗（コード {0}）、何も変更していません：ファームウェア {1} は古すぎます。VeraDroid には {2} 以降が必要です
+Update/install failed, nothing changed / 安装失败（代码 {0}）：这台 Kindle 的内核（{1}）没有 binder，VeraDroid 不能运行；本机未改动	Install failed (code {0}), nothing changed: This Kindle's kernel ({1}) has no binder, so VeraDroid can't run; nothing on this device was changed	インストール失敗（コード {0}）、何も変更していません：この Kindle のカーネル（{1}）には binder がないため VeraDroid は動きません。この端末は変更していません
+Update/install failed, nothing changed / 安装失败（代码 {0}）：这台 Kindle 的固件（{1}）内核还没有适配，暂时不能安装（不是 Wi-Fi 或空间问题，什么都没有改动）。请把这条信息发给我们：{2}	Install failed (code {0}), nothing changed: This Kindle's firmware ({1}) kernel isn't supported yet and can't be installed for now (not a Wi-Fi or storage problem; nothing was changed). Please send us this info: {2}	インストール失敗（コード {0}）、何も変更していません：この Kindle のファームウェア（{1}）のカーネルはまだ未対応のため、今はインストールできません（Wi-Fi や容量の問題ではなく、何も変更していません）。次の情報を送ってください：{2}
+Update/install failed, nothing changed / 安装失败（代码 {0}）：缺少命令 {1}	Install failed (code {0}), nothing changed: Missing command {1}	インストール失敗（コード {0}）、何も変更していません：コマンド {1} がありません
+Update/install failed, nothing changed / 安装失败（代码 {0}）：/mnt/base-us 是 {1}，不能保存 Android 的符号链接	Install failed (code {0}), nothing changed: /mnt/base-us is {1} and can't store Android's symlinks	インストール失敗（コード {0}）、何も変更していません：/mnt/base-us は {1} のため、Android のシンボリックリンクを保存できません
+Update/install failed, nothing changed / 安装失败（代码 {0}）：Kindle 空间不够：至少需要约 {1} MB，现在只有 {2} MB	Install failed (code {0}), nothing changed: Not enough space on the Kindle: needs at least about {1} MB, only {2} MB free	インストール失敗（コード {0}）、何も変更していません：Kindle の容量不足：少なくとも約 {1} MB 必要ですが、空きは {2} MB だけです
+Update/install failed, nothing changed / 安装失败（代码 {0}）：mkfs.{1} 失败	Install failed (code {0}), nothing changed: mkfs.{1} failed	インストール失敗（コード {0}）、何も変更していません：mkfs.{1} に失敗しました
+Update/install failed, nothing changed / 安装失败（代码 {0}）：系统镜像下载失败（curl {1}）。什么都没有改动	Install failed (code {0}), nothing changed: System image download failed (curl {1}). Nothing was changed	インストール失敗（コード {0}）、何も変更していません：システムイメージのダウンロードに失敗しました（curl {1}）。何も変更していません
+Update/install failed, nothing changed / 安装失败（代码 {0}）：系统镜像下载失败（curl {1}）	Install failed (code {0}), nothing changed: System image download failed (curl {1})	インストール失敗（コード {0}）、何も変更していません：システムイメージのダウンロードに失敗しました（curl {1}）
+Update/install failed, nothing changed / 安装失败（代码 {0}）：安装包下载失败（curl {1}）	Install failed (code {0}), nothing changed: Package download failed (curl {1})	インストール失敗（コード {0}）、何も変更していません：パッケージのダウンロードに失敗しました（curl {1}）
+Update/install failed, nothing changed / 安装失败（代码 {0}）：下载不完整（{1} bytes）	Install failed (code {0}), nothing changed: Download incomplete ({1} bytes)	インストール失敗（コード {0}）、何も変更していません：ダウンロードが不完全です（{1} bytes）
+Update/install failed, nothing changed / 安装失败（代码 {0}）：这个安装包不是老机型用的。这台 Kindle（内核 {1}）请用 VeraDroid-Offline-Legacy.zip / This package is not for older Kindles: use VeraDroid-Offline-Legacy.zip on this Kindle	Install failed (code {0}), nothing changed: This package is not for older Kindles: use VeraDroid-Offline-Legacy.zip on this Kindle (kernel {1})	インストール失敗（コード {0}）、何も変更していません：このパッケージは旧機種用ではありません。この Kindle（カーネル {1}）では VeraDroid-Offline-Legacy.zip を使ってください
+Update/install failed, nothing changed / 安装失败（代码 {0}）：这个离线包是老机型（PW2 / PW3 / Voyage / PW4 / Oasis）用的，这台 Kindle（内核 {1}）不能装，本机未改动。PW6 / Colorsoft 请用 VeraDroid-Offline.zip，PW5 / KT5 / KT6 / Scribe 请用 VeraDroid-Offline-Experimental.zip / This package is for older Kindles (Legacy) and cannot be installed here; nothing was changed. Use VeraDroid-Offline.zip (PW6 / Colorsoft) or VeraDroid-Offline-Experimental.zip (PW5 / KT5 / KT6 / Scribe)	Install failed (code {0}), nothing changed: This package is for older Kindles (Legacy) and can't be installed on this Kindle (kernel {1}); nothing was changed. Use VeraDroid-Offline.zip (PW6 / Colorsoft) or VeraDroid-Offline-Experimental.zip (PW5 / KT5 / KT6 / Scribe)	インストール失敗（コード {0}）、何も変更していません：このパッケージは旧機種（PW2 / PW3 / Voyage / PW4 / Oasis）用で、この Kindle（カーネル {1}）にはインストールできません。何も変更していません。PW6 / Colorsoft は VeraDroid-Offline.zip、PW5 / KT5 / KT6 / Scribe は VeraDroid-Offline-Experimental.zip を使ってください
+Update/install failed, nothing changed / 安装失败（代码 {0}）：这个安装包是老机型（PW2 / PW3 / Voyage / PW4 / Oasis）用的，这台 Kindle（内核 {1}）不能装，本机未改动。PW6 / Colorsoft 请用 VeraDroid-Offline.zip，PW5 / KT5 / KT6 / Scribe 请用 VeraDroid-Offline-Experimental.zip / This package is for older Kindles (Legacy) and cannot be installed here; nothing was changed. Use VeraDroid-Offline.zip (PW6 / Colorsoft) or VeraDroid-Offline-Experimental.zip (PW5 / KT5 / KT6 / Scribe)	Install failed (code {0}), nothing changed: This package is for older Kindles (Legacy) and can't be installed on this Kindle (kernel {1}); nothing was changed. Use VeraDroid-Offline.zip (PW6 / Colorsoft) or VeraDroid-Offline-Experimental.zip (PW5 / KT5 / KT6 / Scribe)	インストール失敗（コード {0}）、何も変更していません：このパッケージは旧機種（PW2 / PW3 / Voyage / PW4 / Oasis）用で、この Kindle（カーネル {1}）にはインストールできません。何も変更していません。PW6 / Colorsoft は VeraDroid-Offline.zip、PW5 / KT5 / KT6 / Scribe は VeraDroid-Offline-Experimental.zip を使ってください
+Update/install failed, nothing changed / 安装失败（代码 {0}）：这个安装包的系统是给“{1}”类机型编的，这台 Kindle 是“{2}”类，不能装	Install failed (code {0}), nothing changed: This package's system is built for "{1}" class models; this Kindle is "{2}" class, can't install	インストール失敗（コード {0}）、何も変更していません：このパッケージのシステムは「{1}」系の機種向けです。この Kindle は「{2}」系のため、インストールできません
+Update/install failed, nothing changed / 安装失败（代码 {0}）：空间不够：安装需要约 {1} MB，现在只有 {2} MB。什么都没有删除	Install failed (code {0}), nothing changed: Not enough space: install needs about {1} MB, only {2} MB free. Nothing was deleted	インストール失敗（コード {0}）、何も変更していません：容量不足：インストールには約 {1} MB 必要ですが、空きは {2} MB だけです。何も削除していません
+Update/install failed, nothing changed / 安装失败（代码 {0}）：空间不够做书库备份（需要约 {1} MB）。什么都没有改动；请先把一些书拷到电脑上再装	Install failed (code {0}), nothing changed: Not enough space to back up the library (needs about {1} MB). Nothing was changed; copy some books to a computer first, then install	インストール失敗（コード {0}）、何も変更していません：ライブラリのバックアップに必要な容量がありません（約 {1} MB 必要）。何も変更していません。先に本の一部をパソコンにコピーしてからインストールしてください
+Update/install failed, nothing changed / 安装失败（代码 {0}）：安装前的书库备份没做成（{1}），为了安全没有继续。什么都没有改动，旧版本照常用；可以过一会儿再点一次更新，或用离线包安装	Install failed (code {0}), nothing changed: The pre-install library backup failed ({1}), so the install stopped for safety. Nothing was changed and the old version still works; tap update again later, or install with the offline package	インストール失敗（コード {0}）、何も変更していません：インストール前のライブラリのバックアップに失敗したため（{1}）、安全のため中止しました。何も変更しておらず、旧バージョンはそのまま使えます。しばらくしてからもう一度更新をタップするか、オフラインパッケージでインストールしてください
+Update/install failed, nothing changed / 安装失败（代码 {0}）：{1}	Install failed (code {0}), nothing changed: {1}	インストール失敗（コード {0}）、何も変更していません：{1}
+安装失败（代码 {0}）：空间不够，无法下载安装包：需要约 {1} MB（安装包+余量），下载目录只剩 {2} MB；用户存储(/mnt/base-us)只剩 {3} MB。没有改动任何文件，请清理空间后重试	Install failed (code {0}): Not enough space to download the package: needs about {1} MB (package + margin), only {2} MB left in the download folder; only {3} MB left in user storage (/mnt/base-us). No files were changed; free some space and try again	インストール失敗（コード {0}）：容量不足でパッケージをダウンロードできません：約 {1} MB 必要（パッケージ＋余裕分）、ダウンロード先の残りは {2} MB、ユーザーストレージ（/mnt/base-us）の残りは {3} MB。ファイルは何も変更していません。空きを作ってから再試行してください
+安装失败（代码 {0}）：空间不够，无法下载安装包：需要约 {1} MB（安装包+余量），下载目录只剩 {2} MB。没有改动任何文件，请清理空间后重试	Install failed (code {0}): Not enough space to download the package: needs about {1} MB (package + margin), only {2} MB left in the download folder. No files were changed; free some space and try again	インストール失敗（コード {0}）：容量不足でパッケージをダウンロードできません：約 {1} MB 必要（パッケージ＋余裕分）、ダウンロード先の残りは {2} MB。ファイルは何も変更していません。空きを作ってから再試行してください
+安装失败（代码 {0}）：空间不够，无法下载安装包：需要约 {1} MB（安装包+余量），用户存储(/mnt/base-us)只剩 {2} MB。没有改动任何文件，请清理空间后重试	Install failed (code {0}): Not enough space to download the package: needs about {1} MB (package + margin), only {2} MB left in user storage (/mnt/base-us). No files were changed; free some space and try again	インストール失敗（コード {0}）：容量不足でパッケージをダウンロードできません：約 {1} MB 必要（パッケージ＋余裕分）、ユーザーストレージ（/mnt/base-us）の残りは {2} MB。ファイルは何も変更していません。空きを作ってから再試行してください
+安装失败（代码 {0}）：下载目录只剩 {1} MB；用户存储(/mnt/base-us)只剩 {2} MB	Install failed (code {0}): only {1} MB left in the download folder; only {2} MB left in user storage (/mnt/base-us)	インストール失敗（コード {0}）：ダウンロード先の残りは {1} MB、ユーザーストレージ（/mnt/base-us）の残りは {2} MB
+安装失败（代码 {0}）：下载目录只剩 {1} MB	Install failed (code {0}): only {1} MB left in the download folder	インストール失敗（コード {0}）：ダウンロード先の残りは {1} MB
+安装失败（代码 {0}）：用户存储(/mnt/base-us)只剩 {1} MB	Install failed (code {0}): only {1} MB left in user storage (/mnt/base-us)	インストール失敗（コード {0}）：ユーザーストレージ（/mnt/base-us）の残りは {1} MB
+安装失败（代码 {0}）：系统盘空间不够：这次更新需要约 {1} MB，系统盘里只有 {2} MB（Kindle 剩余空间只有 {3} MB）。还没有下载和备份，什么都没改。可以在 设置 → 存储空间 里把系统盘扩大，或删掉不用的应用后再更新	Install failed (code {0}): System disk too small: this update needs about {1} MB, the system disk has only {2} MB (only {3} MB free on the Kindle). Nothing downloaded or backed up yet, nothing changed. Expand the system disk in Settings → Storage, or remove unused apps, then update	インストール失敗（コード {0}）：システムディスクの容量不足：今回の更新には約 {1} MB 必要ですが、空きは {2} MB だけです（Kindle の空きは {3} MB だけ）。まだダウンロードもバックアップもしておらず、何も変更していません。設定 → ストレージ でシステムディスクを拡張するか、使わないアプリを削除してから更新してください
+安装失败（代码 {0}）：系统盘空间不够：这次更新需要约 {1} MB，系统盘里只有 {2} MB（{3}）。还没有下载和备份，什么都没改。可以在 设置 → 存储空间 里把系统盘扩大，或删掉不用的应用后再更新	Install failed (code {0}): System disk too small: this update needs about {1} MB, the system disk has only {2} MB ({3}). Nothing downloaded or backed up yet, nothing changed. Expand the system disk in Settings → Storage, or remove unused apps, then update	インストール失敗（コード {0}）：システムディスクの容量不足：今回の更新には約 {1} MB 必要ですが、空きは {2} MB だけです（{3}）。まだダウンロードもバックアップもしておらず、何も変更していません。設定 → ストレージ でシステムディスクを拡張するか、使わないアプリを削除してから更新してください
+安装失败（代码 {0}）：Kindle 剩余空间只有 {1} MB	Install failed (code {0}): only {1} MB free on the Kindle	インストール失敗（コード {0}）：Kindle の空きは {1} MB だけ
+安装失败（代码 {0}）：{1} 下面还有挂载（上次的 VeraDroid 没有停干净）。为了不误删 Kindle 的书，安装已停止：请重启 Kindle 后再装	Install failed (code {0}): {1} still has mounts under it (VeraDroid didn't stop cleanly last time). Install stopped to avoid deleting Kindle books by mistake: restart the Kindle, then install	インストール失敗（コード {0}）：{1} の下にまだマウントがあります（前回 VeraDroid が正しく停止していません）。Kindle の本を誤って削除しないようインストールを中止しました：Kindle を再起動してからインストールしてください
+安装失败（代码 {0}）：固件 {1} 太旧；VeraDroid 需要 {2} 或更新	Install failed (code {0}): Firmware {1} is too old; VeraDroid needs {2} or later	インストール失敗（コード {0}）：ファームウェア {1} は古すぎます。VeraDroid には {2} 以降が必要です
+安装失败（代码 {0}）：这台 Kindle 的内核（{1}）没有 binder，VeraDroid 不能运行；本机未改动	Install failed (code {0}): This Kindle's kernel ({1}) has no binder, so VeraDroid can't run; nothing on this device was changed	インストール失敗（コード {0}）：この Kindle のカーネル（{1}）には binder がないため VeraDroid は動きません。この端末は変更していません
+安装失败（代码 {0}）：这台 Kindle 的固件（{1}）内核还没有适配，暂时不能安装（不是 Wi-Fi 或空间问题，什么都没有改动）。请把这条信息发给我们：{2}	Install failed (code {0}): This Kindle's firmware ({1}) kernel isn't supported yet and can't be installed for now (not a Wi-Fi or storage problem; nothing was changed). Please send us this info: {2}	インストール失敗（コード {0}）：この Kindle のファームウェア（{1}）のカーネルはまだ未対応のため、今はインストールできません（Wi-Fi や容量の問題ではなく、何も変更していません）。次の情報を送ってください：{2}
+安装失败（代码 {0}）：缺少命令 {1}	Install failed (code {0}): Missing command {1}	インストール失敗（コード {0}）：コマンド {1} がありません
+安装失败（代码 {0}）：/mnt/base-us 是 {1}，不能保存 Android 的符号链接	Install failed (code {0}): /mnt/base-us is {1} and can't store Android's symlinks	インストール失敗（コード {0}）：/mnt/base-us は {1} のため、Android のシンボリックリンクを保存できません
+安装失败（代码 {0}）：Kindle 空间不够：至少需要约 {1} MB，现在只有 {2} MB	Install failed (code {0}): Not enough space on the Kindle: needs at least about {1} MB, only {2} MB free	インストール失敗（コード {0}）：Kindle の容量不足：少なくとも約 {1} MB 必要ですが、空きは {2} MB だけです
+安装失败（代码 {0}）：mkfs.{1} 失败	Install failed (code {0}): mkfs.{1} failed	インストール失敗（コード {0}）：mkfs.{1} に失敗しました
+安装失败（代码 {0}）：系统镜像下载失败（curl {1}）。什么都没有改动	Install failed (code {0}): System image download failed (curl {1}). Nothing was changed	インストール失敗（コード {0}）：システムイメージのダウンロードに失敗しました（curl {1}）。何も変更していません
+安装失败（代码 {0}）：系统镜像下载失败（curl {1}）	Install failed (code {0}): System image download failed (curl {1})	インストール失敗（コード {0}）：システムイメージのダウンロードに失敗しました（curl {1}）
+安装失败（代码 {0}）：安装包下载失败（curl {1}）	Install failed (code {0}): Package download failed (curl {1})	インストール失敗（コード {0}）：パッケージのダウンロードに失敗しました（curl {1}）
+安装失败（代码 {0}）：下载不完整（{1} bytes）	Install failed (code {0}): Download incomplete ({1} bytes)	インストール失敗（コード {0}）：ダウンロードが不完全です（{1} bytes）
+安装失败（代码 {0}）：这个安装包不是老机型用的。这台 Kindle（内核 {1}）请用 VeraDroid-Offline-Legacy.zip / This package is not for older Kindles: use VeraDroid-Offline-Legacy.zip on this Kindle	Install failed (code {0}): This package is not for older Kindles: use VeraDroid-Offline-Legacy.zip on this Kindle (kernel {1})	インストール失敗（コード {0}）：このパッケージは旧機種用ではありません。この Kindle（カーネル {1}）では VeraDroid-Offline-Legacy.zip を使ってください
+安装失败（代码 {0}）：这个离线包是老机型（PW2 / PW3 / Voyage / PW4 / Oasis）用的，这台 Kindle（内核 {1}）不能装，本机未改动。PW6 / Colorsoft 请用 VeraDroid-Offline.zip，PW5 / KT5 / KT6 / Scribe 请用 VeraDroid-Offline-Experimental.zip / This package is for older Kindles (Legacy) and cannot be installed here; nothing was changed. Use VeraDroid-Offline.zip (PW6 / Colorsoft) or VeraDroid-Offline-Experimental.zip (PW5 / KT5 / KT6 / Scribe)	Install failed (code {0}): This package is for older Kindles (Legacy) and can't be installed on this Kindle (kernel {1}); nothing was changed. Use VeraDroid-Offline.zip (PW6 / Colorsoft) or VeraDroid-Offline-Experimental.zip (PW5 / KT5 / KT6 / Scribe)	インストール失敗（コード {0}）：このパッケージは旧機種（PW2 / PW3 / Voyage / PW4 / Oasis）用で、この Kindle（カーネル {1}）にはインストールできません。何も変更していません。PW6 / Colorsoft は VeraDroid-Offline.zip、PW5 / KT5 / KT6 / Scribe は VeraDroid-Offline-Experimental.zip を使ってください
+安装失败（代码 {0}）：这个安装包是老机型（PW2 / PW3 / Voyage / PW4 / Oasis）用的，这台 Kindle（内核 {1}）不能装，本机未改动。PW6 / Colorsoft 请用 VeraDroid-Offline.zip，PW5 / KT5 / KT6 / Scribe 请用 VeraDroid-Offline-Experimental.zip / This package is for older Kindles (Legacy) and cannot be installed here; nothing was changed. Use VeraDroid-Offline.zip (PW6 / Colorsoft) or VeraDroid-Offline-Experimental.zip (PW5 / KT5 / KT6 / Scribe)	Install failed (code {0}): This package is for older Kindles (Legacy) and can't be installed on this Kindle (kernel {1}); nothing was changed. Use VeraDroid-Offline.zip (PW6 / Colorsoft) or VeraDroid-Offline-Experimental.zip (PW5 / KT5 / KT6 / Scribe)	インストール失敗（コード {0}）：このパッケージは旧機種（PW2 / PW3 / Voyage / PW4 / Oasis）用で、この Kindle（カーネル {1}）にはインストールできません。何も変更していません。PW6 / Colorsoft は VeraDroid-Offline.zip、PW5 / KT5 / KT6 / Scribe は VeraDroid-Offline-Experimental.zip を使ってください
+安装失败（代码 {0}）：这个安装包的系统是给“{1}”类机型编的，这台 Kindle 是“{2}”类，不能装	Install failed (code {0}): This package's system is built for "{1}" class models; this Kindle is "{2}" class, can't install	インストール失敗（コード {0}）：このパッケージのシステムは「{1}」系の機種向けです。この Kindle は「{2}」系のため、インストールできません
+安装失败（代码 {0}）：空间不够：安装需要约 {1} MB，现在只有 {2} MB。什么都没有删除	Install failed (code {0}): Not enough space: install needs about {1} MB, only {2} MB free. Nothing was deleted	インストール失敗（コード {0}）：容量不足：インストールには約 {1} MB 必要ですが、空きは {2} MB だけです。何も削除していません
+安装失败（代码 {0}）：空间不够做书库备份（需要约 {1} MB）。什么都没有改动；请先把一些书拷到电脑上再装	Install failed (code {0}): Not enough space to back up the library (needs about {1} MB). Nothing was changed; copy some books to a computer first, then install	インストール失敗（コード {0}）：ライブラリのバックアップに必要な容量がありません（約 {1} MB 必要）。何も変更していません。先に本の一部をパソコンにコピーしてからインストールしてください
+安装失败（代码 {0}）：安装前的书库备份没做成（{1}），为了安全没有继续。什么都没有改动，旧版本照常用；可以过一会儿再点一次更新，或用离线包安装	Install failed (code {0}): The pre-install library backup failed ({1}), so the install stopped for safety. Nothing was changed and the old version still works; tap update again later, or install with the offline package	インストール失敗（コード {0}）：インストール前のライブラリのバックアップに失敗したため（{1}）、安全のため中止しました。何も変更しておらず、旧バージョンはそのまま使えます。しばらくしてからもう一度更新をタップするか、オフラインパッケージでインストールしてください
+安装失败（代码 {0}）：{1}	Install failed (code {0}): {1}	インストール失敗（コード {0}）：{1}
+# == 失败原因（die 的参数，出现在“原因：…”和老机型的说明里） ==
+系统盘还在被上次的进程占用：请重启 Kindle 后再安装	The system disk is still in use by a previous process: restart the Kindle, then install	システムディスクが前回のプロセスに使われたままです：Kindle を再起動してからインストールしてください
+空间不够，无法下载安装包：需要约 {0} MB（安装包+余量），下载目录只剩 {1} MB；用户存储(/mnt/base-us)只剩 {2} MB。没有改动任何文件，请清理空间后重试	Not enough space to download the package: needs about {0} MB (package + margin), only {1} MB left in the download folder; only {2} MB left in user storage (/mnt/base-us). No files were changed; free some space and try again	容量不足でパッケージをダウンロードできません：約 {0} MB 必要（パッケージ＋余裕分）、ダウンロード先の残りは {1} MB、ユーザーストレージ（/mnt/base-us）の残りは {2} MB。ファイルは何も変更していません。空きを作ってから再試行してください
+空间不够，无法下载安装包：需要约 {0} MB（安装包+余量），下载目录只剩 {1} MB。没有改动任何文件，请清理空间后重试	Not enough space to download the package: needs about {0} MB (package + margin), only {1} MB left in the download folder. No files were changed; free some space and try again	容量不足でパッケージをダウンロードできません：約 {0} MB 必要（パッケージ＋余裕分）、ダウンロード先の残りは {1} MB。ファイルは何も変更していません。空きを作ってから再試行してください
+空间不够，无法下载安装包：需要约 {0} MB（安装包+余量），用户存储(/mnt/base-us)只剩 {1} MB。没有改动任何文件，请清理空间后重试	Not enough space to download the package: needs about {0} MB (package + margin), only {1} MB left in user storage (/mnt/base-us). No files were changed; free some space and try again	容量不足でパッケージをダウンロードできません：約 {0} MB 必要（パッケージ＋余裕分）、ユーザーストレージ（/mnt/base-us）の残りは {1} MB。ファイルは何も変更していません。空きを作ってから再試行してください
+下载目录只剩 {0} MB；用户存储(/mnt/base-us)只剩 {1} MB	only {0} MB left in the download folder; only {1} MB left in user storage (/mnt/base-us)	ダウンロード先の残りは {0} MB、ユーザーストレージ（/mnt/base-us）の残りは {1} MB
+下载目录只剩 {0} MB	only {0} MB left in the download folder	ダウンロード先の残りは {0} MB
+用户存储(/mnt/base-us)只剩 {0} MB	only {0} MB left in user storage (/mnt/base-us)	ユーザーストレージ（/mnt/base-us）の残りは {0} MB
+系统盘空间不够：这次更新需要约 {0} MB，系统盘里只有 {1} MB（Kindle 剩余空间只有 {2} MB）。还没有下载和备份，什么都没改。可以在 设置 → 存储空间 里把系统盘扩大，或删掉不用的应用后再更新	System disk too small: this update needs about {0} MB, the system disk has only {1} MB (only {2} MB free on the Kindle). Nothing downloaded or backed up yet, nothing changed. Expand the system disk in Settings → Storage, or remove unused apps, then update	システムディスクの容量不足：今回の更新には約 {0} MB 必要ですが、空きは {1} MB だけです（Kindle の空きは {2} MB だけ）。まだダウンロードもバックアップもしておらず、何も変更していません。設定 → ストレージ でシステムディスクを拡張するか、使わないアプリを削除してから更新してください
+系统盘空间不够：这次更新需要约 {0} MB，系统盘里只有 {1} MB（{2}）。还没有下载和备份，什么都没改。可以在 设置 → 存储空间 里把系统盘扩大，或删掉不用的应用后再更新	System disk too small: this update needs about {0} MB, the system disk has only {1} MB ({2}). Nothing downloaded or backed up yet, nothing changed. Expand the system disk in Settings → Storage, or remove unused apps, then update	システムディスクの容量不足：今回の更新には約 {0} MB 必要ですが、空きは {1} MB だけです（{2}）。まだダウンロードもバックアップもしておらず、何も変更していません。設定 → ストレージ でシステムディスクを拡張するか、使わないアプリを削除してから更新してください
+FAT 上系统盘最大 4 GB	system disk is limited to 4 GB on FAT	FAT ではシステムディスクは最大 4 GB
+Kindle 剩余空间只有 {0} MB	only {0} MB free on the Kindle	Kindle の空きは {0} MB だけ
+自动扩容已关闭	auto-expand is off	自動拡張はオフ
+老机型不能在 Android 运行时扩大系统盘	older models can't expand the system disk while Android runs	旧機種は Android の動作中にシステムディスクを拡張できません
+扩大后还是不够	still not enough after expanding	拡張しても足りません
+{0} 下面还有挂载（上次的 VeraDroid 没有停干净）。为了不误删 Kindle 的书，安装已停止：请重启 Kindle 后再装	{0} still has mounts under it (VeraDroid didn't stop cleanly last time). Install stopped to avoid deleting Kindle books by mistake: restart the Kindle, then install	{0} の下にまだマウントがあります（前回 VeraDroid が正しく停止していません）。Kindle の本を誤って削除しないようインストールを中止しました：Kindle を再起動してからインストールしてください
+固件 {0} 太旧；VeraDroid 需要 {1} 或更新	Firmware {0} is too old; VeraDroid needs {1} or later	ファームウェア {0} は古すぎます。VeraDroid には {1} 以降が必要です
+这台 Kindle 的内核（{0}）没有 binder，VeraDroid 不能运行；本机未改动	This Kindle's kernel ({0}) has no binder, so VeraDroid can't run; nothing on this device was changed	この Kindle のカーネル（{0}）には binder がないため VeraDroid は動きません。この端末は変更していません
+这台 Kindle 的固件（{0}）内核还没有适配，暂时不能安装（不是 Wi-Fi 或空间问题，什么都没有改动）。请把这条信息发给我们：{1}	This Kindle's firmware ({0}) kernel isn't supported yet and can't be installed for now (not a Wi-Fi or storage problem; nothing was changed). Please send us this info: {1}	この Kindle のファームウェア（{0}）のカーネルはまだ未対応のため、今はインストールできません（Wi-Fi や容量の問題ではなく、何も変更していません）。次の情報を送ってください：{1}
+需要 root/越狱环境	Needs root / a jailbroken Kindle	root / 脱獄（ジェイルブレイク）環境が必要です
+缺少命令 {0}	Missing command {0}	コマンド {0} がありません
+/mnt/base-us 不可写；这个越狱方式可能不兼容	/mnt/base-us is not writable; this jailbreak may not be compatible	/mnt/base-us に書き込めません。この脱獄方法は対応していない可能性があります
+/mnt/base-us 是 {0}，不能保存 Android 的符号链接	/mnt/base-us is {0} and can't store Android's symlinks	/mnt/base-us は {0} のため、Android のシンボリックリンクを保存できません
+缺少 /dev/shm	Missing /dev/shm	/dev/shm がありません
+Kindle 空间不够：至少需要约 {0} MB，现在只有 {1} MB	Not enough space on the Kindle: needs at least about {0} MB, only {1} MB free	Kindle の容量不足：少なくとも約 {0} MB 必要ですが、空きは {1} MB だけです
+无法创建系统盘	Can't create the system disk	システムディスクを作成できません
+mkfs.{0} 失败	mkfs.{0} failed	mkfs.{0} に失敗しました
+无法挂载 ext4 系统盘	Can't mount the ext4 system disk	ext4 システムディスクをマウントできません
+无法重新挂载 ext4 系统盘	Can't remount the ext4 system disk	ext4 システムディスクを再マウントできません
+系统镜像下载失败（curl {0}）。什么都没有改动	System image download failed (curl {0}). Nothing was changed	システムイメージのダウンロードに失敗しました（curl {0}）。何も変更していません
+系统镜像下载失败（curl {0}）	System image download failed (curl {0})	システムイメージのダウンロードに失敗しました（curl {0}）
+安装系统镜像失败（rootfs）	Installing the system image failed (rootfs)	システムイメージのインストールに失敗しました（rootfs）
+解压 Android rootfs 失败（空间不足？）	Unpacking the Android rootfs failed (out of space?)	Android rootfs の展開に失敗しました（容量不足？）
+Android rootfs 不完整（缺少 /system/bin/sh）	Android rootfs is incomplete (missing /system/bin/sh)	Android rootfs が不完全です（/system/bin/sh がありません）
+写入 libandroid_runtime 失败	Writing libandroid_runtime failed	libandroid_runtime の書き込みに失敗しました
+写入 VeraIME 失败	Writing VeraIME failed	VeraIME の書き込みに失敗しました
+写入 VeraHome 失败	Writing VeraHome failed	VeraHome の書き込みに失敗しました
+无法读取离线安装包	Can't read the offline package	オフラインパッケージを読み込めません
+无法连接更新服务器（查询版本失败）	Can't connect to the update server (version check failed)	アップデートサーバーに接続できません（バージョン確認に失敗）
+无法连接更新服务器	Can't connect to the update server	アップデートサーバーに接続できません
+服务器没有可用的安装包	The server has no package available	サーバーに利用できるパッケージがありません
+存储空间不够，安装包下载失败：下载目录的剩余空间放不下安装包，半截文件已清理，没有改动任何文件。请删掉一些书或文件后再试	Not enough storage, package download failed: the download folder can't hold the package. The partial file was removed and no files were changed. Delete some books or files and try again	ストレージ不足でパッケージのダウンロードに失敗しました：ダウンロード先にパッケージが入りません。途中のファイルは削除済みで、ほかのファイルは何も変更していません。本やファイルを削除してから再試行してください
+安装包下载失败（curl {0}）	Package download failed (curl {0})	パッケージのダウンロードに失敗しました（curl {0}）
+下载不完整（{0} bytes）	Download incomplete ({0} bytes)	ダウンロードが不完全です（{0} bytes）
+离线安装包已损坏（SHA-256 校验失败）：请重新下载、完整拷进 documents（拷完先安全弹出）后再试	Offline package is damaged (SHA-256 check failed): download it again, copy it fully into documents (safely eject afterwards), then try again	オフラインパッケージが壊れています（SHA-256 検証に失敗）：再ダウンロードして documents に完全にコピーし（コピー後は安全に取り外し）、再試行してください
+离线安装包已损坏（gzip 校验失败）：请重新下载、完整拷进 documents（拷完先安全弹出）后再试	Offline package is damaged (gzip check failed): download it again, copy it fully into documents (safely eject afterwards), then try again	オフラインパッケージが壊れています（gzip 検証に失敗）：再ダウンロードして documents に完全にコピーし（コピー後は安全に取り外し）、再試行してください
+SHA-256 校验失败	SHA-256 check failed	SHA-256 検証に失敗しました
+解压安装包失败	Unpacking the package failed	パッケージの展開に失敗しました
+安装包结构不对	Package layout is wrong	パッケージの構成が正しくありません
+这个安装包不是老机型用的。这台 Kindle（内核 {0}）请用 VeraDroid-Offline-Legacy.zip / This package is not for older Kindles: use VeraDroid-Offline-Legacy.zip on this Kindle	This package is not for older Kindles: use VeraDroid-Offline-Legacy.zip on this Kindle (kernel {0})	このパッケージは旧機種用ではありません。この Kindle（カーネル {0}）では VeraDroid-Offline-Legacy.zip を使ってください
+这个离线包是老机型（PW2 / PW3 / Voyage / PW4 / Oasis）用的，这台 Kindle（内核 {0}）不能装，本机未改动。PW6 / Colorsoft 请用 VeraDroid-Offline.zip，PW5 / KT5 / KT6 / Scribe 请用 VeraDroid-Offline-Experimental.zip / This package is for older Kindles (Legacy) and cannot be installed here; nothing was changed. Use VeraDroid-Offline.zip (PW6 / Colorsoft) or VeraDroid-Offline-Experimental.zip (PW5 / KT5 / KT6 / Scribe)	This package is for older Kindles (Legacy) and can't be installed on this Kindle (kernel {0}); nothing was changed. Use VeraDroid-Offline.zip (PW6 / Colorsoft) or VeraDroid-Offline-Experimental.zip (PW5 / KT5 / KT6 / Scribe)	このパッケージは旧機種（PW2 / PW3 / Voyage / PW4 / Oasis）用で、この Kindle（カーネル {0}）にはインストールできません。何も変更していません。PW6 / Colorsoft は VeraDroid-Offline.zip、PW5 / KT5 / KT6 / Scribe は VeraDroid-Offline-Experimental.zip を使ってください
+这个安装包是老机型（PW2 / PW3 / Voyage / PW4 / Oasis）用的，这台 Kindle（内核 {0}）不能装，本机未改动。PW6 / Colorsoft 请用 VeraDroid-Offline.zip，PW5 / KT5 / KT6 / Scribe 请用 VeraDroid-Offline-Experimental.zip / This package is for older Kindles (Legacy) and cannot be installed here; nothing was changed. Use VeraDroid-Offline.zip (PW6 / Colorsoft) or VeraDroid-Offline-Experimental.zip (PW5 / KT5 / KT6 / Scribe)	This package is for older Kindles (Legacy) and can't be installed on this Kindle (kernel {0}); nothing was changed. Use VeraDroid-Offline.zip (PW6 / Colorsoft) or VeraDroid-Offline-Experimental.zip (PW5 / KT5 / KT6 / Scribe)	このパッケージは旧機種（PW2 / PW3 / Voyage / PW4 / Oasis）用で、この Kindle（カーネル {0}）にはインストールできません。何も変更していません。PW6 / Colorsoft は VeraDroid-Offline.zip、PW5 / KT5 / KT6 / Scribe は VeraDroid-Offline-Experimental.zip を使ってください
+这个离线包是 PW6 用的。这台 Kindle 请用“其他机型（Experimental）”安装包	This offline package is for the PW6. Use the "Other models (Experimental)" package on this Kindle	このオフラインパッケージは PW6 用です。この Kindle では「その他の機種（Experimental）」パッケージを使ってください
+这个离线包是给 PW5 / KT5 / KT6 用的。这台 Kindle 请用 VeraDroid 安装包	This offline package is for the PW5 / KT5 / KT6. Use the VeraDroid package on this Kindle	このオフラインパッケージは PW5 / KT5 / KT6 用です。この Kindle では VeraDroid パッケージを使ってください
+这个安装包的系统是给“{0}”类机型编的，这台 Kindle 是“{1}”类，不能装	This package's system is built for "{0}" class models; this Kindle is "{1}" class, can't install	このパッケージのシステムは「{0}」系の機種向けです。この Kindle は「{1}」系のため、インストールできません
+空间不够：安装需要约 {0} MB，现在只有 {1} MB。什么都没有删除	Not enough space: install needs about {0} MB, only {1} MB free. Nothing was deleted	容量不足：インストールには約 {0} MB 必要ですが、空きは {1} MB だけです。何も削除していません
+安装前备份的文件清单做不出来。什么都没有改动	Couldn't build the file list for the pre-install backup. Nothing was changed	インストール前バックアップのファイル一覧を作成できませんでした。何も変更していません
+空间不够做书库备份（需要约 {0} MB）。什么都没有改动；请先把一些书拷到电脑上再装	Not enough space to back up the library (needs about {0} MB). Nothing was changed; copy some books to a computer first, then install	ライブラリのバックアップに必要な容量がありません（約 {0} MB 必要）。何も変更していません。先に本の一部をパソコンにコピーしてからインストールしてください
+安装前的书库备份没做成（{0}），为了安全没有继续。什么都没有改动，旧版本照常用；可以过一会儿再点一次更新，或用离线包安装	The pre-install library backup failed ({0}), so the install stopped for safety. Nothing was changed and the old version still works; tap update again later, or install with the offline package	インストール前のライブラリのバックアップに失敗したため（{0}）、安全のため中止しました。何も変更しておらず、旧バージョンはそのまま使えます。しばらくしてからもう一度更新をタップするか、オフラインパッケージでインストールしてください
+原因见 veradroid/logs/install-detail.log	see veradroid/logs/install-detail.log	原因は veradroid/logs/install-detail.log を参照
+# == 笼统句式（开头是变量的放最后） ==
+{0}（详细办法：veradroid.wenjin.jp/err/{1}）	{0} (details: veradroid.wenjin.jp/err/{1})	{0}（詳しい対処法：veradroid.wenjin.jp/err/{1}）
+{0} / {1} MB · 已用 {2}	{0} / {1} MB · {2} elapsed	{0} / {1} MB · 経過 {2}
+{0} · 剩余时间：等网络恢复	{0} · Time left: waiting for the network	{0} · 残り時間：ネットワーク回復待ち
+{0} · 剩余 {1}	{0} · {1} left	{0} · 残り {1}
+{0} MB 已下好	{0} MB downloaded	{0} MB ダウンロード済み
+已用 {0} · 一般要 {1} 左右	{0} elapsed · usually about {1}	経過 {0} · 通常は約 {1}
+已用 {0}	{0} elapsed	経過 {0}
+{0}  ·  正在进行	{0}  ·  In progress	{0}  ·  実行中
+{0}  ·  完成	{0}  ·  Done	{0}  ·  完了
+已安装 VeraDroid {0}	VeraDroid {0} installed	VeraDroid {0} をインストールしました
+Backup {0} / 备份 · 已用 {1}	Backup {0} · {1} elapsed	バックアップ {0} · 経過 {1}
+{0} · 已用 {1}	{0} · {1} elapsed	{0} · 経過 {1}
+# END vp_tab
+VP_TAB_END
 }
 vp_ref() { # x y w h [waveform]：局部刷新（不闪）
     VP_REF=$((VP_REF + 1))
@@ -981,7 +1460,9 @@ vp_screen() {
     VP_ON=1; VP_LASTDRAW=$(vp_now)
 }
 # ---- eips 退路：几行字（每行先补空格盖掉上一次的字） ----
-vp_eips() { command -v eips >/dev/null 2>&1 && { eips 1 "$1" "$(printf '%-46s' "$2")" >/dev/null 2>&1 || true; }; return 0; }
+vp_eips() { # eips 只能画 ASCII：英文界面先翻译，日文 / 中文照旧（画不出的字由调用方挑掉）
+    ve_=$2; [ "${VP_LANG:-$(vp_lang)}" = en ] && ve_=$(vp_tr "$2")
+    command -v eips >/dev/null 2>&1 && { eips 1 "$1" "$(printf '%-46s' "$ve_")" >/dev/null 2>&1 || true; }; return 0; }
 vp_ebar() { n=$(( ${1:-0} * 20 / 100 )); b=$(printf '%*s' $n '' | tr ' ' '#'); p=$(printf '%*s' $((20 - n)) '' | tr ' ' '-'); echo "[$b$p] ${1:-0}%"; }
 vp_eips_all() {
     # eips 只有 ASCII 字形（中文字符它画不出来：“paint_char> character not available”），这里全用英文
@@ -1635,6 +2116,46 @@ loop_mount() { # img dir
     done
     return 1
 }
+# 安装失败自动上传日志（功能清单第 4 条）：不是网络（11–16）、不是空间不够（21）的失败，把两个安装日志的末尾和一份失败摘要
+# 打包传到官网的诊断接口（/api/diag/upload，和 Kindle 里“问题反馈”同一个），屏幕上写出编号，用户反馈时报编号就行，不用去找日志文件。
+# 只发匿名 ID（序列号前 6 位 = 机型代码 + 加盐哈希，和宿主的 vd_diag_anon_id 一样）；VD_NO_DIAG_UPLOAD=1 关掉。
+# set -eu 下不能失败：每一步都 || 兜住，最多等 25 秒，传不上就什么都不显示。成功时输出编号。
+vd_fail_upload() { # 代码 原因
+    [ "${VD_NO_DIAG_UPLOAD:-0}" = 1 ] && return 1
+    command -v curl >/dev/null 2>&1 || return 1
+    fu_d=/tmp/vd-fail.$$; fu_t=/tmp/vd-fail.$$.tgz
+    rm -rf "$fu_d" "$fu_t" 2>/dev/null || true
+    mkdir -p "$fu_d" 2>/dev/null || return 1
+    for fu_f in install.log install-detail.log; do
+        [ -f "/mnt/base-us/veradroid/logs/$fu_f" ] && { tail -c 300000 "/mnt/base-us/veradroid/logs/$fu_f" > "$fu_d/$fu_f" 2>/dev/null || true; }
+    done
+    { echo "code=$1"; echo "reason=$2"; echo "model=${MODEL:-?}"; echo "target=${VD_VERSION:-}"
+      echo "installed=$(cat /mnt/base-us/veradroid/version 2>/dev/null || true)"
+      echo "kindle=$(head -1 /etc/prettyversion.txt 2>/dev/null || true)"; echo "kernel=$(uname -r 2>/dev/null || true)"
+      df -k /mnt/base-us 2>/dev/null | tail -1 || true; } > "$fu_d/install-fail.txt" 2>/dev/null || true
+    ( cd "$fu_d" && tar -czf "$fu_t" . ) 2>/dev/null || { rm -rf "$fu_d" 2>/dev/null || true; return 1; }
+    fu_sn=$(cat "$STABLE" 2>/dev/null || true)
+    [ -n "$fu_sn" ] || fu_sn=$(idme -g serial 2>/dev/null || true)
+    fu_sn=$(printf '%s' "$fu_sn" | tr -cd '0-9A-Za-z' | cut -c1-32)
+    if [ "${#fu_sn}" -gt 8 ]; then
+        fu_h=$(printf 'veradroid-diag:%s' "$fu_sn" | sha256sum 2>/dev/null | cut -c1-10 || true)
+        [ -n "$fu_h" ] || fu_h=$(printf 'veradroid-diag:%s' "$fu_sn" | md5sum 2>/dev/null | cut -c1-10 || true)
+        fu_id="$(printf '%s' "$fu_sn" | cut -c1-6)${fu_h:-x}"
+    else
+        fu_id=
+    fi
+    fu_m=$(printf '%s' "${MODEL:-}" | tr -cd 'A-Za-z0-9_.-' | cut -c1-24)
+    [ -n "$fu_id" ] || fu_id=install-${fu_m:-unknown}   # 读不到序列号：编号前面写机型
+    fu_r=$(curl_do -fsS --connect-timeout 8 --max-time 25 -F "device_id=$fu_id" -F "model=$fu_m" -F "version=install-fail-$1" \
+        -F "file=@$fu_t;type=application/gzip" "${BASE%/}/api/diag/upload" 2>/dev/null || true)
+    rm -rf "$fu_d" "$fu_t" 2>/dev/null || true
+    fu_n=$(printf '%s' "$fu_r" | sed -n 's/.*"file": *"\([^"]*\)\.tgz".*/\1/p' | head -1)
+    [ -n "$fu_n" ] || return 1
+    # 编号 = 机型代码 + 时间（官网后台按它找得到），比整个文件名短，墨水屏上好抄
+    fu_s=$(printf '%s' "$fu_n" | sed -n 's/.*-\([0-9]\{8\}-[0-9]\{6\}\)$/\1/p')
+    case "$fu_id" in install-*) fu_p=${fu_id#install-} ;; *) fu_p=$(printf '%s' "$fu_id" | cut -c1-6) ;; esac
+    printf '%s-%s\n' "$fu_p" "${fu_s:-$fu_n}"
+}
 die() {
     # 错误代码（给客服 / 日志）：调用方可以设 DIE_CODE，没设就按原因归类。11–15 网络，21 空间，3x 机器这边
     dc=${DIE_CODE:-}
@@ -1661,6 +2182,16 @@ die() {
 删掉一些书或文件，留出空间后再点一次安装。什么都没有删除。" ;;
         *) dw="机器这边出了问题（详细原因在日志里）。
 长按电源键重启 Kindle 后再点一次安装；还不行请把两个日志发给我们。" ;;
+    esac
+    # 每个代码在官网有一页说明（原因、办法、离线包），屏幕写不下的都在那里
+    dw="$dw
+详细办法：veradroid.wenjin.jp/err/$dc"
+    case "$dc" in
+        1[1-6]|21) ;;
+        *) vlog "FAILED code $dc: $* (uploading the install logs)"
+           dn=$(vd_fail_upload "$dc" "$*" || true)
+           [ -n "$dn" ] && { vlog "install logs uploaded: $dn"; dw="$dw
+已自动上传日志，编号 $dn：反馈时写上这个编号就行"; } ;;
     esac
     vlog "FAILED code $dc: $*"
     printf '%s\n' "安装失败（代码 $dc）：$*" "$dw"
@@ -2676,6 +3207,15 @@ vd_parts_rootfs() {
 }
 # 安装器主流程解开 rootfs 的地方：增量更新时由这里装（返回 0），否则返回 1 走原来的 tar -xzf
 vd_parts_rootfs_install() {
+    # 组装好的新镜像在备份 / 清理以后不见了（KPW4 12-15：mv: can't rename rootfs.vdnew，代码 31，原因待查）：
+    # 记下现场，改下载整个镜像接着装，不在这一步失败（这时旧镜像可能已经删了，失败就开不了机）
+    if [ -n "$PARTS_TREE" ] && [ ! -d "$PARTS_TREE" ]; then
+        vlog "parts: $PARTS_TREE is gone before install (now: $(ls -d "$SYS"/rootfs* 2>/dev/null | tr '\n' ' '); mounts: $(awk -v d="$SYS" 'index($2, d) == 1 { print $2 }' /proc/mounts 2>/dev/null | tr '\n' ' ')), using the whole image"
+        PARTS_TREE=
+        set -- $PARTS_FULL
+        vd_parts_get "$3" "$1" "$2" "系统镜像（$(vp_mb "$2") MB）" || DIE_CODE=$(dl_code "$DL_RC") die "系统镜像下载失败（curl $DL_RC）"
+        PARTS_ROOTFS=full; PARTS_ROOTFS_GZ=$(( $4 / 2 ))
+    fi
     if [ -n "$PARTS_TREE" ]; then
         rmdir "$SYS/rootfs" 2>/dev/null || true
         [ ! -e "$SYS/rootfs" ] && mv "$PARTS_TREE" "$SYS/rootfs" || die "安装系统镜像失败（rootfs）"
@@ -3177,6 +3717,17 @@ bk_is_book() { case "$1" in
     *.[Ee][Pp][Uu][Bb]|*.[Cc][Bb][Zz]|*.[Cc][Bb][Rr]|*.[Zz][Ii][Pp]|*.[Rr][Aa][Rr]|*.7[Zz]|*.[Dd][Jj][Vv][Uu]|*.[Kk][Pp][Ff]|*.[Ff][Bb]2.[Zz][Ii][Pp]|\
     *.[Mm][Pp]3|*.[Mm]4[Aa]|*.[Mm]4[Bb]|*.[Aa][Aa][Xx]|*.[Aa][Aa][Cc]|*.[Oo][Gg][Gg]|*.[Jj][Pp][Gg]|*.[Jj][Pp][Ee][Gg]|*.[Pp][Nn][Gg]|*.[Gg][Ii][Ff]|*.[Ww][Ee][Bb][Pp]) return 0 ;;
     esac; return 1; }
+# 轻量备份留哪些非书文件：KOReader 只留设置 / 阅读记录 / 进度，插件只留配置；别的单个 2 MB 以上不要（进度、笔记都很小）
+bk_light_keep() { # 相对 /mnt/us 的路径 字节
+    case "$1" in
+        koreader/settings/*|koreader/history/*|koreader/docsettings/*|koreader/hashdocsettings/*|koreader/settings.reader.lua*|koreader/history.lua|koreader/defaults.custom.lua|koreader/*.sdr/*) ;;
+        koreader/*) return 1 ;;
+        extensions/*.json|extensions/*.conf|extensions/*.cfg|extensions/*.ini) ;;
+        extensions/*) return 1 ;;
+    esac
+    case "$2" in ''|*[!0-9]*) return 0 ;; esac
+    [ ${#2} -lt 7 ] || [ "$2" -le 2097152 ] 2>/dev/null
+}
 bk_select() {
     : > $BKL; : > $BKC; BK_NEEDK=0; BK_SKIPN=0; BK_SKIPK=0
     [ -d /mnt/us ] || return 0
@@ -3185,6 +3736,9 @@ bk_select() {
         case "$f" in ''|*.partial|*.tmp|documents/veradroid-*.tar.gz) continue ;; esac
         is_installer_path "$f" && continue
         c=0; bk_is_book "$f" && c=1
+        # 轻量备份（书的预算是 0）：只要设置和阅读进度。以前书以外的文件照样全备份——KOReader 程序本身、插件——
+        # 一台机器“轻量”也有 1697 个文件 221 MB、116 秒（群里：选了轻量还是在做完整备份）
+        if [ "$BK_BUDGETK" = 0 ] && [ $c = 0 ] && ! bk_light_keep "$f" "$sz"; then continue; fi
         printf '%s %s %s\n' "$c" "$sz" "$f"      # KB 在 awk 里算（shell 算术遇到怪名字在 set -e 下会让整个安装器退出）
     done | awk '{ k = int(($2 + 1023) / 1024); f = $0; sub(/^[^ ]* [^ ]* /, "", f); print $1, k, f }' | sort -k1,1n -k2,2n > $BKL.all
     set -- $(awk -v budget=$BK_BUDGETK -v cap=20480 -v L=$BKL -v C=$BKC '
@@ -3685,6 +4239,15 @@ if [ "${VD_FACTORY:-0}" != "1" ] && [ ! -f "$SYS/data/system/users/0.xml" ]; the
     cp -a "$TMP/veradroid-pw6/user0.xml" "$SYS/data/system/users/0.xml" 2>/dev/null || true
     cp -a "$TMP/veradroid-pw6/user0/." "$SYS/data/system/users/0/" 2>/dev/null || true
     vd_seed_android_id "$SYS/data/system/users/0/settings_secure.xml"
+    # 界面语言（docs/i18n.md）：全新安装时 Android 跟 Kindle 的语言（vp_lang：没选过就看 Kindle 的 locale），桌面“跟随系统”就是这个；中文不动种子里的 zh-CN
+    case "$(vp_lang)" in en) _vl=en-US ;; ja) _vl=ja-JP ;; *) _vl= ;; esac
+    if [ -n "$_vl" ]; then
+        sed "s/\(name=\"system_locales\" value=\"\)[^\"]*\"/\1$_vl\"/" "$SYS/data/system/users/0/settings_system.xml" > "$SYS/data/system/users/0/settings_system.xml.vl" 2>/dev/null &&
+            [ -s "$SYS/data/system/users/0/settings_system.xml.vl" ] && cat "$SYS/data/system/users/0/settings_system.xml.vl" > "$SYS/data/system/users/0/settings_system.xml"
+        rm -f "$SYS/data/system/users/0/settings_system.xml.vl"
+        mkdir -p "$SYS/data/property" && [ ! -e "$SYS/data/property/persist.sys.locale" ] && printf '%s' "$_vl" > "$SYS/data/property/persist.sys.locale" && chmod 600 "$SYS/data/property/persist.sys.locale"
+        vlog "language: Kindle locale -> Android $_vl" 2>/dev/null || true
+    fi
     chown -R 1000:1000 "$SYS/data/system/users" 2>/dev/null || true
 fi
 # Only a factory install may discard PackageManager state. A normal KPM/OTA

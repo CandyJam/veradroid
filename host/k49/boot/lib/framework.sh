@@ -294,7 +294,9 @@ framework_stop() {
     # 1 秒退出、没有转储；只关 pillow 5 秒、只冻 awesome 6 秒，都有转储）。
     # 先停它以后一台测试机上仍然每次都有转储：那是它自己退出时的段错误，见 fw_stop_kpp。
     fw_services
-    fw_running > $FWD/running0          # 回来时用它找出“跟着框架一起停掉、却不会自己回来”的任务（要在先停书库之前记）
+    # initctl list 要 0.5 秒（性能）：只有要先停书库程序（低内存 / KINDLE_UI=stop）时才必须在这里记；平时挪到下面后台那段里
+        #  回来时用它找出“跟着框架一起停掉、却不会自己回来”的任务（要在先停书库之前记）
+_fw_bgrun=; case " $FW_SERVICES " in *" kppmainapp "*) fw_running > $FWD/running0 ;; *) _fw_bgrun=1 ;; esac
     if [ "${VD_DIRECT_BOOT:-0}" = 1 ] || [ -f "$W/direct-boot.active" ]; then
         [ -f /etc/upstart/framework.conf ] && { grep -qx framework $FWD/stopped || echo framework >> $FWD/stopped; }
         [ -f /etc/upstart/kppmainapp.conf ] && { grep -qx kppmainapp $FWD/stopped || echo kppmainapp >> $FWD/stopped; }
@@ -323,6 +325,7 @@ framework_stop() {
     rm -f $FWD/stopdone $FWD/abort
     echo "$FW_MODE" > $FWD/mode
     (
+        [ -n "$_fw_bgrun" ] && fw_running > $FWD/running0
         RUNNING=" $(tr '\n' ' ' < $FWD/running0) "
         for s in $FW_SERVICES; do
             case "$RUNNING" in *" $s "*) grep -qx $s $FWD/stopped || echo $s >> $FWD/stopped; ( stop $s >/dev/null 2>&1 ) & ;; esac
@@ -448,16 +451,76 @@ launcher_restore() {
 # 自定义入口书封面（#166；群 #438：手动换了 .sdr 里的图，回 Kindle 后又变回来——索引服务按脚本头的 "# Icon:" 重新生成图）：
 # 把图片放到 veradroid/covers/<入口文件名去掉 .sh>.png（例如 VeraDroid.png、VeraDroid-Uninstall.png），这里把那个入口脚本头的
 # "# Icon:" 换成这张图（原来那一行存在 $SYS/covers/<名>.orig），再让索引服务重扫；图片删掉就换回原来的。图片要 PNG，最多 300 KB。
+# 书库活封面（LIVE_COVER，默认开）：书库里 VeraDroid 入口的封面换成正在读的那本书（微信读书自己存的待机封面，或者按正在读的书 id
+# 在它的缓存里找到的封面，和“书的封面”屏保同一套查找）。图由 bin/vdminipanel icon 生成：320x480（和入口原图标一样 2:3） 灰度 PNG，细黑边，右下角一个“继续”小标，
+# 一眼还能认出是 VeraDroid 的入口。放在 $SYS/livecover.png，covers_apply 写进入口脚本头的 "# Icon:" 再让索引服务重扫。
+#  - 和上次生成的一模一样（书没换）就不动：入口脚本不重写、不重扫。
+#  - 这次找不到封面（在别的应用里读、微信读书没开过书）：留着上一次的，书库里还是最近在读的那本。
+#  - 用户在 veradroid/covers/ 里给入口放了自己的图：以用户的为准（covers_apply 先认那张）。
+#  - 关掉（LIVE_COVER=0）：删掉这张图，covers_apply 换回原来的图标。
+livecover_make() {
+    lc_png=$SYS/livecover.png
+    if grep -qx 'LIVE_COVER=0' "$SYS/settings.conf" 2>/dev/null; then
+        [ -f "$lc_png" ] && { rm -f "$lc_png"; t "livecover: turned off, entry goes back to its own icon"; }
+        return 0
+    fi
+    [ -x "$VD/bin/vdminipanel" ] || return 0
+    lc_root=$SYS; lc_p=$(cat "$W/pid" 2>/dev/null)
+    [ -n "$lc_p" ] && [ -d "/proc/$lc_p/root/data" ] && lc_root=/proc/$lc_p/root
+    lc_new=$SYS/livecover.new.png; rm -f "$lc_new"
+    lc_rc=0
+    if type vd_timeout >/dev/null 2>&1; then
+        lc_out=$(vd_timeout 8 "$VD/bin/vdminipanel" icon --root "$lc_root" --fallback-root "$SYS" --out "$lc_new" --size 320x480 2>&1) || lc_rc=$?
+    else
+        lc_out=$("$VD/bin/vdminipanel" icon --root "$lc_root" --fallback-root "$SYS" --out "$lc_new" --size 320x480 2>&1) || lc_rc=$?
+    fi
+    if [ "$lc_rc" != 0 ] || [ ! -s "$lc_new" ]; then
+        rm -f "$lc_new"; t "livecover: no cover this time (rc=$lc_rc $lc_out), keeping $([ -f "$lc_png" ] && echo the last one || echo the normal icon)"
+        return 0
+    fi
+    if [ -f "$lc_png" ] && cmp -s "$lc_new" "$lc_png"; then rm -f "$lc_new"; return 0; fi
+    mv -f "$lc_new" "$lc_png" && t "livecover: new cover for the library entry ($lc_out)"
+    return 0
+}
+# PNG 转成一行 base64：openssl 没有时用 base64 命令（群里：放了图片没反应，有的固件没有 openssl）
+# 老固件（kpw3 等）的 busybox 既没有 openssl 也没有 base64：用 od + awk 自己编（群反馈“放了 VeraDroid.png 也换不了封面”）
+covers_b64() {
+    if command -v openssl >/dev/null 2>&1; then openssl base64 -A < "$1"
+    elif command -v base64 >/dev/null 2>&1; then base64 < "$1" | tr -d '\n'
+    else od -An -v -tu1 < "$1" | awk 'BEGIN { a = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"; n = 0 }
+        { for (i = 1; i <= NF; i++) { b[n++] = $i; if (n == 3) { v = b[0] * 65536 + b[1] * 256 + b[2]
+              printf "%s%s%s%s", substr(a, int(v / 262144) + 1, 1), substr(a, int(v / 4096) % 64 + 1, 1), substr(a, int(v / 64) % 64 + 1, 1), substr(a, v % 64 + 1, 1); n = 0 } } }
+        END { if (n == 1) { v = b[0] * 65536; printf "%s%s==", substr(a, int(v / 262144) + 1, 1), substr(a, int(v / 4096) % 64 + 1, 1) }
+              else if (n == 2) { v = b[0] * 65536 + b[1] * 256; printf "%s%s%s=", substr(a, int(v / 262144) + 1, 1), substr(a, int(v / 4096) % 64 + 1, 1), substr(a, int(v / 64) % 64 + 1, 1) } }'
+    fi
+}
 covers_apply() {
-    command -v openssl >/dev/null 2>&1 || return 0
     ca_dir=/mnt/base-us/veradroid/covers; ca_st=$SYS/covers
+    ca_why=
     for ca_e in /mnt/us/documents/VeraDroid*.sh; do
         [ -f "$ca_e" ] && [ ! -L "$ca_e" ] || continue
         head -6 "$ca_e" 2>/dev/null | grep -q '^# Name: VeraDroid' || continue
         head -6 "$ca_e" 2>/dev/null | grep -q '^# Icon: ' || continue
         ca_n=${ca_e##*/}; ca_n=${ca_n%.sh}; ca_img=$ca_dir/$ca_n.png; ca_cur=$(head -6 "$ca_e" | grep -m1 '^# Icon: ')
+        [ -f "$ca_img" ] || [ ! -f "$ca_dir/$ca_n.PNG" ] || ca_img=$ca_dir/$ca_n.PNG   # 扩展名大写也认
+        # 用户放了图但用不上：写进 covers/没用上的原因.txt（以前什么都不说，看着像没反应）
+        if [ -f "$ca_img" ] && [ "${ca_img#$ca_dir/}" != "$ca_img" ]; then
+            if [ "$(wc -c < "$ca_img" 2>/dev/null)" -gt 307200 ] 2>/dev/null; then ca_why="$ca_why$ca_n.png 太大（$(( $(wc -c < "$ca_img") / 1024 )) KB），要 300 KB 以内：缩小一点再放进来
+"
+            elif [ "$(head -c 4 "$ca_img" | od -An -tx1 | tr -d ' \n')" != 89504e47 ]; then ca_why="$ca_why$ca_n.png 不是 PNG 图片（可能是把 JPG 改了扩展名）：用画图软件另存为 PNG 再放进来
+"
+            fi
+        fi
+        # 主入口没有用户自己的图时用书库活封面（livecover_make）
+        [ -f "$ca_img" ] || [ "$ca_e" != "$LAUNCH_ENTRY" ] || [ ! -f "$SYS/livecover.png" ] || ca_img=$SYS/livecover.png
         if [ -f "$ca_img" ] && [ "$(wc -c < "$ca_img" 2>/dev/null)" -le 307200 ] 2>/dev/null && [ "$(head -c 4 "$ca_img" | od -An -tx1 | tr -d ' \n')" = 89504e47 ]; then
-            ca_want="# Icon: data:image/png;base64,$(openssl base64 -A < "$ca_img" 2>/dev/null)"
+            # 编码结果按图的大小 + 修改时间缓存（awk 兜底在老机器上要几秒，不必每次开机都编）
+            ca_sig=$(ls -l --full-time "$ca_img" 2>/dev/null || ls -le "$ca_img" 2>/dev/null || ls -l "$ca_img"); ca_sig=$(printf '%s' "$ca_sig" | awk '{ $1 = $2 = $3 = $4 = ""; print }')
+            mkdir -p "$ca_st" 2>/dev/null
+            if [ -f "$ca_st/$ca_n.b64" ] && [ "$(cat "$ca_st/$ca_n.sig" 2>/dev/null)" = "$ca_sig" ]; then ca_want="# Icon: data:image/png;base64,$(cat "$ca_st/$ca_n.b64")"
+            else ca_want="# Icon: data:image/png;base64,$(covers_b64 "$ca_img" 2>/dev/null)"
+                printf '%s' "${ca_want#\# Icon: data:image/png;base64,}" > "$ca_st/$ca_n.b64" 2>/dev/null && printf '%s' "$ca_sig" > "$ca_st/$ca_n.sig" 2>/dev/null
+            fi
             [ ${#ca_want} -gt 40 ] || continue
             [ "$ca_cur" = "$ca_want" ] && continue
             mkdir -p "$ca_st" 2>/dev/null
@@ -473,12 +536,17 @@ covers_apply() {
         [ -f "$ca_img" ] || rm -f "$ca_st/$ca_n.orig"
         rm -f "/mnt/us/documents/$ca_n.sdr/icon.png" 2>/dev/null
         lipc-set-prop com.lab126.scanner reScanFile "$ca_e" 2>/dev/null
-        t "covers: $ca_n cover $([ -f "$ca_img" ] && echo "set from covers/$ca_n.png" || echo "restored to the original")"
+        t "covers: $ca_n cover $([ -f "$ca_img" ] && echo "set from $ca_img" || echo "restored to the original")"
     done
+    if [ -n "$ca_why" ]; then
+        [ "$(cat "$ca_dir/没用上的原因.txt" 2>/dev/null)" = "$(printf '%s' "$ca_why")" ] || { printf '%s' "$ca_why" > "$ca_dir/没用上的原因.txt" 2>/dev/null; t "covers: rejected: $(printf '%s' "$ca_why" | tr '\n' ' ')"; }
+    elif [ -f "$ca_dir/没用上的原因.txt" ]; then rm -f "$ca_dir/没用上的原因.txt"
+    fi
     return 0
 }
 launcher_ensure() {
     [ -d /mnt/us/documents ] || return 0
+    livecover_make 2>/dev/null
     covers_apply 2>/dev/null
     L=$LAUNCH_ENTRY
     launcher_restore && return 0

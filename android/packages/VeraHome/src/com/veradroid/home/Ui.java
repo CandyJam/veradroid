@@ -29,7 +29,7 @@ final class Ui {
         } catch (Throwable t) { return "HH:mm"; }
     }
     static String clock(Context c) {
-        return new java.text.SimpleDateFormat(clockPattern(c), java.util.Locale.CHINA).format(new java.util.Date());
+        return L.dateFormat(clockPattern(c)).format(new java.util.Date());
     }
 
     private Ui() { }
@@ -60,20 +60,37 @@ final class Ui {
 
     private static final float[] UI_SCALE = { 0.85f, 1.0f, 1.2f };
 
+    /** 正在画的那张首页卡片自己的大小（FB-315：每张卡片单独调大小，长按卡片 › 卡片大小）；不在画卡片时是 1。只在主线程用。 */
+    static float cardScale = 1.0f;
+
     static float uiScale(Context c) {
-        if (c == null) return 1.0f;
+        if (c == null) return cardScale;
         try {
             int i = Store.prefs(c, "home").getInt("size", 1);
-            return UI_SCALE[Math.max(0, Math.min(UI_SCALE.length - 1, i))];
+            return UI_SCALE[Math.max(0, Math.min(UI_SCALE.length - 1, i))] * cardScale;
         } catch (Throwable t) {
             return 1.0f;
         }
     }
 
+    /**
+     * 文字只用一套字号：小注 13（以前 12–13）、说明 14、正文 / 行标题 16（以前 15–17）、小标题 18（以前 18–20）。
+     * 以前每个页面各写各的，同一类说明文字这页 13、那页 15，行标题 15 / 16 / 17 都有。12 以下的角标和 21 以上的
+     * 页标题、大数字是特意的，不动。
+     */
+    static final float T_CAPTION = 13f, T_NOTE = 14f, T_BODY = 16f, T_SUB = 18f;
+    static float textSp(float sp) {
+        if (sp < 11.5f || sp > 20.5f) return sp;
+        if (sp < 13.5f) return T_CAPTION;
+        if (sp < 14.5f) return T_NOTE;
+        if (sp < 17.5f) return T_BODY;
+        return T_SUB;
+    }
+
     static TextView text(Context c, String s, float sp, boolean bold) {
         TextView t = new TextView(c);
-        t.setText(s);
-        t.setTextSize(sp * uiScale(c));
+        t.setText(L.t(s));
+        t.setTextSize(textSp(sp) * uiScale(c));
         t.setTextColor(Color.BLACK);
         Fonts.apply(t, bold);
         return t;
@@ -81,25 +98,54 @@ final class Ui {
 
     static Drawable frame(Context c, boolean filled) {
         // 方块风格：直角黑框（墨水屏上不画按下状态，见 fast()），和 Blocks 的控件一样
+        // 第十轮：经典风格的按钮也是胶囊形（和方块风格同一个外形；经典仍保留按下反色）
         if (Blocks.on(c)) return filled ? Blocks.plainFilled(c) : Blocks.plain(c);
+        if (!LaunchGuard.safe) {
+            StateListDrawable sl = new StateListDrawable();
+            sl.addState(new int[] { android.R.attr.state_pressed }, filled ? Blocks.plain(c) : Blocks.plainFilled(c));
+            sl.addState(new int[] {}, filled ? Blocks.plainFilled(c) : Blocks.plain(c));
+            return sl;
+        }
         GradientDrawable normal = new GradientDrawable();
         normal.setColor(filled ? Color.BLACK : Color.WHITE);
-        normal.setStroke(2, Color.BLACK);
-        normal.setCornerRadius(dp(c, 6));
+        normal.setStroke(Blocks.stroke(c), Color.BLACK);
+        normal.setCornerRadius(Blocks.radius(c));   // 和方块风格同一套线宽和圆角
         GradientDrawable pressed = new GradientDrawable();
         pressed.setColor(filled ? Color.WHITE : Color.BLACK);
-        pressed.setStroke(2, Color.BLACK);
-        pressed.setCornerRadius(dp(c, 6));
+        pressed.setStroke(Blocks.stroke(c), Color.BLACK);
+        pressed.setCornerRadius(Blocks.radius(c));
         StateListDrawable s = new StateListDrawable();
         s.addState(new int[] { android.R.attr.state_pressed }, pressed);
         s.addState(new int[] {}, normal);
         return s;
     }
 
+    /** 按钮只用两档字号：紧凑的（以前写 13–15）一律 15，普通的（16–18）一律 17；更大的是特意放大的，不动。
+     *  以前各页面各写各的 13 / 14 / 15 / 16 / 17 / 18，同样的“返回”“刷新”在不同页面大小不一。 */
+    static final float BTN_SMALL = 15f, BTN = 17f;
+    static float buttonSp(float sp) { return sp <= 15.5f ? BTN_SMALL : sp <= 18.5f ? BTN : sp; }
+
+    /** 开 / 关一律用开关控件（方块风格 Blocks.Switch，经典风格 Icons.Toggle），不再用写着“开 / 已关闭”的按钮。 */
+    static View switchView(Context c, boolean on, Icons.Toggle.Listener l) {
+        return Blocks.on(c) ? new Blocks.Switch(c, on, l) : new Icons.Toggle(c, on, l);
+    }
+    static void setSwitch(View v, boolean on) {
+        if (v instanceof Blocks.Switch) ((Blocks.Switch) v).set(on);
+        else if (v instanceof Icons.Toggle) ((Icons.Toggle) v).set(on);
+    }
+
+    /** 开机直启用不了的原因（宿主 status 里的 directbootwhy） */
+    static String directBootWhy(String why) {
+        if ("noframework".equals(why)) return "这台 Kindle 缺原生界面的启动配置";
+        if ("noscript".equals(why)) return "缺开机直启脚本，先“检查更新”更新一次";
+        if ("oldfw".equals(why)) return "Kindle 固件太旧（5.16.2 及以前），先把 Kindle 固件升级到 5.16.3 或更新再用";
+        return "所需工具没有执行权限，先更新一次系统";
+    }
+
     static Button button(Context c, String label, float sp, boolean filled, View.OnClickListener l) {
         Button b = new Button(c);
-        b.setText(label);
-        b.setTextSize(sp);
+        b.setText(L.t(label));
+        b.setTextSize(buttonSp(sp) * uiScale(c));   // 和 Ui.text 一样跟着“界面大小”走（以前按钮不放大，字放大了按钮没变）
         b.setTypeface(Fonts.typeface(c));
         b.setAllCaps(false);
         b.setMinWidth(dp(c, 56));

@@ -13,6 +13,9 @@
  *   VT_MTSTATE=<f>  EVIOCGMTSLOTS(ABS_MT_TRACKING_ID) works (otherwise ENOTTY, as on drivers without kernel slot state):
  *                   the tracking ids come from the events read so far, unless <f> exists: then only the slots listed
  *                   in it (whitespace separated) hold a finger -- "the kernel lost / never sent the lift" in a test.
+ *   VT_PEN=<path>   the pen "device" (--pen, a FIFO): a wacom-like digitizer (BTN_TOOL_PEN / RUBBER, BTN_TOUCH,
+ *                   BTN_STYLUS / STYLUS2, ABS_X 0..VT_PMAXX (15725), ABS_Y 0..VT_PMAXY (20967), ABS_PRESSURE 0..4095).
+ *                   Every EVIOCGRAB on it is appended to <VT_OUT>/pen.grab ("1" / "0").
  */
 #define _GNU_SOURCE
 #include <dlfcn.h>
@@ -29,7 +32,7 @@
 #include <time.h>
 #include <unistd.h>
 
-static int srcfd = -1, ufds[8], nufd = 0;
+static int srcfd = -1, penfd = -1, ufds[8], nufd = 0;
 static int mt_tid[64], mt_cur = 0, mt_init = 0;   /* slot state parsed from what vinput read (VT_MTSTATE) */
 static void mt_track(const void *buf, ssize_t n)
 {
@@ -63,6 +66,7 @@ static int do_open(const char *path, int flags, mode_t mode, int (*real)(const c
     }
     int fd = real(path, flags, mode);
     if (src && !strcmp(path, src)) srcfd = fd;
+    if (getenv("VT_PEN") && !strcmp(path, getenv("VT_PEN"))) penfd = fd;
     return fd;
 }
 int open(const char *path, int flags, ...)
@@ -111,6 +115,33 @@ int ioctl(int fd, unsigned long req, ...)
             FILE *f = fopen(p, "a"); if (f) { fprintf(f, "%ld\n", (long)arg); fclose(f); }
         }
         return 0;
+    }
+    if (fd == penfd && penfd >= 0) {
+        if (_IOC_TYPE(req) == 'E' && _IOC_NR(req) == 0x90) {                     /* EVIOCGRAB */
+            char p[512]; snprintf(p, sizeof(p), "%s/pen.grab", getenv("VT_OUT"));
+            FILE *f = fopen(p, "a"); if (f) { fprintf(f, "%ld\n", (long)arg); fclose(f); }
+            return 0;
+        }
+        if (_IOC_TYPE(req) == 'E' && _IOC_NR(req) >= 0x20 && _IOC_NR(req) < 0x40) {
+            int ev = _IOC_NR(req) - 0x20, len = _IOC_SIZE(req);
+            memset(arg, 0, len);
+            if (ev == EV_KEY) { setbit(arg, len, BTN_TOOL_PEN); setbit(arg, len, BTN_TOOL_RUBBER); setbit(arg, len, BTN_TOUCH);
+                                setbit(arg, len, BTN_STYLUS); setbit(arg, len, BTN_STYLUS2); }
+            if (ev == EV_ABS) { setbit(arg, len, ABS_X); setbit(arg, len, ABS_Y); setbit(arg, len, ABS_PRESSURE); }
+            return len;
+        }
+        if (_IOC_TYPE(req) == 'E' && _IOC_NR(req) >= 0x40 && _IOC_NR(req) < 0x40 + ABS_CNT) {
+            int c = _IOC_NR(req) - 0x40;
+            struct input_absinfo *ai = arg;
+            memset(ai, 0, sizeof(*ai));
+            if (c == ABS_X) ai->maximum = getenv("VT_PMAXX") ? atoi(getenv("VT_PMAXX")) : 15725;
+            else if (c == ABS_Y) ai->maximum = getenv("VT_PMAXY") ? atoi(getenv("VT_PMAXY")) : 20967;
+            else if (c == ABS_PRESSURE) ai->maximum = 4095;
+            else { errno = EINVAL; return -1; }
+            return 0;
+        }
+        errno = ENOTTY;
+        return -1;
     }
     if (fd != srcfd || srcfd < 0) return real(fd, req, arg);
     const char *caps = getenv("VT_CAPS"); if (!caps) caps = "B";

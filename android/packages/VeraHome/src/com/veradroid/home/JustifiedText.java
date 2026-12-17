@@ -34,10 +34,29 @@ final class JustifiedText extends TextView {
 
     /** 这一页上的高亮与选中：[起, 止, flags] 三元组；flags: 1=高亮 2=含笔记 4=当前选中。 */
     static final int HL_SAVED = 1, HL_NOTE = 2, HL_SEL = 4;
+    /** #330：划线的样子。0 = 底色 + 下划线（原来的样子），1 = 只划下划线，2 = 只铺底色（高亮）。选中时一直铺底色。 */
+    static volatile int hlStyle = 0;
     private int[] highlights = new int[0];
     void setHighlights(int[] h) { highlights = h == null ? new int[0] : h; invalidate(); }
 
+    // 竖排（VText）：区域大小、行距、缩进和分页时用的一样，由阅读器每页设好
+    private boolean vertical; private float vW, vH, vLs = 1.4f; private int vIndent; private boolean vPara;
+    void setVertical(boolean on, float w, float h, float ls, int indent, boolean paraStart) {
+        vertical = on; vW = w; vH = h; vLs = ls; vIndent = indent; vPara = paraStart; invalidate();
+    }
+    boolean isVertical() { return vertical; }
+
     @Override protected void onDraw(Canvas canvas) {
+        if (vertical) {
+            TextPaint vp = getPaint();
+            vp.setColor(getCurrentTextColor());
+            float w = vW > 0 ? vW : getWidth() - getCompoundPaddingLeft() - getCompoundPaddingRight();
+            float h = vH > 0 ? vH : getHeight() - getExtendedPaddingTop() - getExtendedPaddingBottom();
+            if (highlights.length >= 3) drawVerticalHighlights(canvas, vp, w, h, true);
+            VText.draw(canvas, String.valueOf(getText()), vp, getCompoundPaddingLeft(), getExtendedPaddingTop(), w, h, vLs, vIndent, vPara);
+            if (highlights.length >= 3) drawVerticalHighlights(canvas, vp, w, h, false);
+            return;
+        }
         Layout l = getLayout();
         if (l != null && highlights.length >= 3) drawHighlightTints(canvas, l);
         if (!justify || l == null) {
@@ -64,8 +83,9 @@ final class JustifiedText extends TextView {
             float left = l.getParagraphLeft(line);                 // 首行缩进（LeadingMarginSpan）已经算在里面
             float avail = l.getParagraphRight(line) - left;
             int base = l.getLineBaseline(line);
-            if (paraEnd || ve <= s || !drawJustified(canvas, text, s, ve, left, avail, base, p)) {
-                if (ve > s) canvas.drawText(text, s, ve, Math.max(left, l.getLineLeft(line)), base, p);
+            int lt = l.getLineTop(line), lb = l.getLineBottom(line);
+            if (paraEnd || ve <= s || !drawJustified(canvas, text, s, ve, left, avail, base, p, lt, lb)) {
+                if (ve > s) drawRun(canvas, text, s, ve, Math.max(left, l.getLineLeft(line)), base, p, lt, lb);
             }
         }
         canvas.restore();
@@ -83,7 +103,8 @@ final class JustifiedText extends TextView {
         for (int k = 0; k + 2 < highlights.length; k += 3) {
             int a = Math.max(0, highlights[k]), b = Math.min(text.length(), highlights[k + 1]), fl = highlights[k + 2];
             if (b <= a) continue;
-            hp.setColor((fl & HL_SEL) != 0 ? 0xFFD4D4D4 : 0xFFE8E8E8);
+            if ((fl & HL_SEL) == 0 && hlStyle == 1) continue;
+            hp.setColor((fl & HL_SEL) != 0 ? 0xFFD4D4D4 : hlStyle == 2 ? 0xFFC8C8C8 : 0xFFE8E8E8);
             for (int line = l.getLineForOffset(a); line < l.getLineCount() && l.getLineStart(line) < b; line++) {
                 float[] r = span(l, text, line, a, b);
                 if (r == null) continue;
@@ -105,6 +126,7 @@ final class JustifiedText extends TextView {
             int a = Math.max(0, highlights[k]), b = Math.min(text.length(), highlights[k + 1]), fl = highlights[k + 2];
             if (b <= a) continue;
             boolean hasNote = (fl & HL_NOTE) != 0;
+            if (hlStyle == 2 && !hasNote) continue;   // 只铺底色：不画下划线（带笔记的仍画，好认出有笔记）
             float lineTh = hasNote ? th * 1.5f : th;
             float lastX1 = -1, lastY = -1;
             for (int line = l.getLineForOffset(a); line < l.getLineCount() && l.getLineStart(line) < b; line++) {
@@ -119,8 +141,41 @@ final class JustifiedText extends TextView {
         canvas.restore();
     }
 
+    private float vw() { return vW > 0 ? vW : getWidth() - getCompoundPaddingLeft() - getCompoundPaddingRight(); }
+    private float vh() { return vH > 0 ? vH : getHeight() - getExtendedPaddingTop() - getExtendedPaddingBottom(); }
+
+    /** 竖排的选中 / 高亮（以前竖排根本不能划线、查词，群反馈）：tint = 先铺浅灰底（选中更深一点），否则在字的左边画竖线（竖排的“下划线”） */
+    private void drawVerticalHighlights(Canvas canvas, TextPaint vp, float w, float h, final boolean tint) {
+        final CharSequence text = getText();
+        if (text == null || text.length() == 0) return;
+        final android.graphics.Paint hp = new android.graphics.Paint();
+        final float th = Math.max(2f, getTextSize() / 14f);
+        canvas.save();
+        canvas.translate(getCompoundPaddingLeft(), getExtendedPaddingTop());
+        final Canvas cv = canvas;
+        for (int k = 0; k + 2 < highlights.length; k += 3) {
+            int a = Math.max(0, highlights[k]), b = Math.min(text.length(), highlights[k + 1]);
+            final int fl = highlights[k + 2];
+            if (b <= a) continue;
+            if (tint) { if ((fl & HL_SEL) == 0 && hlStyle == 1) continue; hp.setStyle(android.graphics.Paint.Style.FILL); hp.setColor((fl & HL_SEL) != 0 ? 0xFFD4D4D4 : hlStyle == 2 ? 0xFFC8C8C8 : 0xFFE8E8E8); }
+            else { if ((fl & HL_SAVED) == 0) continue; if (hlStyle == 2 && (fl & HL_NOTE) == 0) continue; hp.setColor(getCurrentTextColor()); hp.setStrokeWidth((fl & HL_NOTE) != 0 ? th * 1.5f : th); }
+            VText.boxes(text, vp, w, h, vLs, vIndent, vPara, a, b, new VText.Box() {
+                @Override public void box(int i, float cx, float y, float adv, float colW) {
+                    float half = getTextSize() / 2f;
+                    if (tint) cv.drawRect(cx - half - 1, y, cx + half + 1, y + adv, hp);
+                    else { float lx = cx - half - th * 1.5f; cv.drawLine(lx, y, lx, y + adv, hp); }
+                } });
+        }
+        canvas.restore();
+    }
+
     /** 点按坐标 (x, y) 对应的字符偏移，点在正文外返回 -1。 */
     int offsetAt(float x, float y) {
+        if (vertical) {
+            CharSequence vt = getText();
+            if (vt == null || vt.length() == 0) return -1;
+            return VText.offsetAt(vt, getPaint(), vw(), vh(), vLs, vIndent, vPara, x - getCompoundPaddingLeft(), y - getExtendedPaddingTop());
+        }
         Layout l = getLayout();
         if (l == null || l.getText().length() == 0) return -1;
         int lx = (int) (x - getCompoundPaddingLeft());
@@ -129,11 +184,22 @@ final class JustifiedText extends TextView {
         int line = l.getLineForVertical(ly);
         if (line < 0 || line >= l.getLineCount()) return -1;
         int off = l.getOffsetForHorizontal(line, Math.max(0, lx));
+        // getOffsetForHorizontal 给的是离手指最近的字间缝：点在一个字的右半边会落到下一个字上（查词查成后一个字，#293）。
+        // 要的是手指底下那个字：缝在手指右边就退一个
+        if (off > l.getLineStart(line) && l.getPrimaryHorizontal(off) > lx) off--;
         return Math.max(0, Math.min(l.getText().length() - 1, off));
     }
 
     /** 点按坐标 (x, y) 命中的已保存高亮下标（highlights 里的三元组索引），未命中返回 -1。 */
     int highlightAt(float x, float y, float slop) {
+        if (vertical) {
+            if (highlights.length < 3) return -1;
+            int off = offsetAt(x, y);
+            if (off < 0) return -1;
+            for (int k = 0; k + 2 < highlights.length; k += 3)
+                if ((highlights[k + 2] & HL_SAVED) != 0 && off >= highlights[k] && off < highlights[k + 1]) return k / 3;
+            return -1;
+        }
         Layout l = getLayout();
         if (l == null || highlights.length < 3) return -1;
         CharSequence text = l.getText();
@@ -197,7 +263,7 @@ final class JustifiedText extends TextView {
         int runStart = s;
         for (int i = s + 1; i <= ve; i++) {
             if (i == ve || i > lead && breakBetween(text.charAt(i - 1), text.charAt(i))) {
-                natural += p.measureText(text, runStart, i);
+                natural += runWidth(text, runStart, i, p);
                 if (i < ve) gaps++;
                 runStart = i;
             }
@@ -209,7 +275,13 @@ final class JustifiedText extends TextView {
     }
 
     private float xAt(Layout l, CharSequence text, int line, int s, int ve, int off, float per, boolean isEnd) {
-        if (per < 0) return l.getPrimaryHorizontal(off);
+        if (per < 0) {
+            // 选到一行最后一个字：off 是这一行的结尾 = 下一行的开头，getPrimaryHorizontal 给的是下一行最左边，
+            // 右边比左边还小，这一行的底色和下划线就画不出来（#321：长按选中 / 选整段时，排满的整行都不显示高亮）
+            if (isEnd && off > s && l.getLineForOffset(off) != line)
+                return l.getPrimaryHorizontal(off - 1) + getPaint().measureText(text, off - 1, off);
+            return l.getPrimaryHorizontal(off);
+        }
         TextPaint p = getPaint();
         int lead = s;
         while (lead < ve && text.charAt(lead) == '\u3000') lead++;
@@ -218,7 +290,7 @@ final class JustifiedText extends TextView {
         for (int i = s + 1; i <= off; i++) {
             boolean brk = i < ve && i > lead && breakBetween(text.charAt(i - 1), text.charAt(i));
             if (i == off || brk) {
-                x += p.measureText(text, runStart, i);
+                x += runWidth(text, runStart, i, p);
                 if (brk && (i < off || !isEnd)) x += per;
                 runStart = i;
             }
@@ -254,7 +326,7 @@ final class JustifiedText extends TextView {
     }
 
     /** 画一行两端对齐的字；不适合拉开就返回 false（调用的人照常画）。 */
-    private static boolean drawJustified(Canvas c, CharSequence t, int s, int e, float x, float avail, int y, TextPaint p) {
+    private static boolean drawJustified(Canvas c, CharSequence t, int s, int e, float x, float avail, int y, TextPaint p, int top, int bottom) {
         // 先数能拉开的地方，同时量出自然宽度（按“段”量：两个拉开点之间的字一起量，西文单词的字距不变）
         // 段首用全角空格缩进的（中文 TXT 常见“　　”）：缩进那几个空格不拉开，各段首行缩进一样宽
         int lead = s;
@@ -264,7 +336,7 @@ final class JustifiedText extends TextView {
         int runStart = s;
         for (int i = s + 1; i <= e; i++) {
             if (i == e || i > lead && breakBetween(t.charAt(i - 1), t.charAt(i))) {
-                natural += p.measureText(t, runStart, i);
+                natural += runWidth(t, runStart, i, p);
                 if (i < e) gaps++;
                 runStart = i;
             }
@@ -276,12 +348,64 @@ final class JustifiedText extends TextView {
         runStart = s;
         for (int i = s + 1; i <= e; i++) {
             if (i == e || i > lead && breakBetween(t.charAt(i - 1), t.charAt(i))) {
-                c.drawText(t, runStart, i, x, y, p);
-                x += p.measureText(t, runStart, i) + per;
+                x += drawRun(c, t, runStart, i, x, y, p, top, bottom) + per;
                 runStart = i;
             }
         }
         return true;
+    }
+
+    /**
+     * 画 t[s, e) 的字，返回画了多宽。中间有行内图（ReplacementSpan，#288）的话图自己画、宽度按图算：
+     * canvas.drawText 不管 span，以前两端对齐的行里图的位置只会画出一个占位字。
+     */
+    static float drawRun(Canvas c, CharSequence t, int s, int e, float x, int y, TextPaint p, int top, int bottom) {
+        if (!hasRep(t, s, e)) { c.drawText(t, s, e, x, y, p); return p.measureText(t, s, e); }
+        android.text.Spanned sp = (android.text.Spanned) t;
+        float x0 = x;
+        int i = s;
+        while (i < e) {
+            int nx = sp.nextSpanTransition(i, e, android.text.style.ReplacementSpan.class);
+            android.text.style.ReplacementSpan[] r = sp.getSpans(i, Math.min(e, i + 1), android.text.style.ReplacementSpan.class);
+            android.text.style.ReplacementSpan rs = null;
+            for (android.text.style.ReplacementSpan k : r) if (sp.getSpanStart(k) <= i && sp.getSpanEnd(k) > i) { rs = k; break; }
+            if (rs != null) {
+                int se = Math.min(e, sp.getSpanEnd(rs));
+                float w = rs.getSize(p, t, i, se, null);
+                rs.draw(c, t, i, se, x, top, y, bottom, p);
+                x += w; i = se;
+            } else {
+                int stop = Math.max(i + 1, Math.min(e, nx));
+                c.drawText(t, i, stop, x, y, p);
+                x += p.measureText(t, i, stop);
+                i = stop;
+            }
+        }
+        return x - x0;
+    }
+
+    /** t[s, e) 里有没有行内图：先看有没有占位字（不用每段都去查 span） */
+    private static boolean hasRep(CharSequence t, int s, int e) {
+        if (!(t instanceof android.text.Spanned)) return false;
+        for (int i = s; i < e; i++) if (t.charAt(i) == Epub.INL) return true;
+        return false;
+    }
+
+    /** t[s, e) 画出来多宽（行内图按图的宽度算） */
+    static float runWidth(CharSequence t, int s, int e, TextPaint p) {
+        if (!hasRep(t, s, e)) return p.measureText(t, s, e);
+        android.text.Spanned sp = (android.text.Spanned) t;
+        float w = 0;
+        int i = s;
+        while (i < e) {
+            int nx = sp.nextSpanTransition(i, e, android.text.style.ReplacementSpan.class);
+            android.text.style.ReplacementSpan[] r = sp.getSpans(i, Math.min(e, i + 1), android.text.style.ReplacementSpan.class);
+            android.text.style.ReplacementSpan rs = null;
+            for (android.text.style.ReplacementSpan k : r) if (sp.getSpanStart(k) <= i && sp.getSpanEnd(k) > i) { rs = k; break; }
+            if (rs != null) { int se = Math.min(e, sp.getSpanEnd(rs)); w += rs.getSize(p, t, i, se, null); i = se; }
+            else { int stop = Math.max(i + 1, Math.min(e, nx)); w += p.measureText(t, i, stop); i = stop; }
+        }
+        return w;
     }
 
     /** a 和 b 之间能不能拉开：空格后面、中日韩文字的前后（代理对中间、组合附加符号前面不行）。 */

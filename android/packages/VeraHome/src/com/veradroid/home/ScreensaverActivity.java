@@ -44,7 +44,8 @@ public class ScreensaverActivity extends Activity {
     private final List<Item> items = new ArrayList<Item>();
     private LinearLayout page, grid;
     private TextView modeText, foundText, pageLabel;
-    private Button transBtn, manageBtn, delBtn, kindleBtn, rotateBtn;
+    private View transBtn;
+    private Button manageBtn, delBtn, kindleBtn, rotateBtn, coverBtn, todayBtn;
     private LinearLayout actions, delRow;
     private TextView hintText;
     /** 删除模式（feat/saver-delete-1130）：点图片是选中 / 取消，不是“用这张”；选中的 key 跨页保留。 */
@@ -55,15 +56,19 @@ public class ScreensaverActivity extends Activity {
     /** 三个放图的地方，和宿主写进两个文件夹的“把屏保图片放这里.txt”说的一样。 */
     static final String WHERE =
             "图片（jpg / png / webp / bmp / gif，大小写都行，竖图最好）放在这三个地方都行：\n"
-          + "· USB 连电脑：Kindle 盘 → veradroid → screensaver 文件夹\n"
-          + "· Android 里：内部存储 → Screensaver 文件夹（下面的“导入图片…”也放到这里）\n"
-          + "· 传书网页：“文件” → Screensaver 文件夹 → 上传\n"
+          + "· USB 连电脑：Kindle 盘 › veradroid › screensaver 文件夹\n"
+          + "· Android 里：内部存储 › Screensaver 文件夹（下面的“导入图片…”也放到这里）\n"
+          + "· 传书网页：“文件” › Screensaver 文件夹 › 上传\n"
           + "放好后回到这一页就能看到（打开这一页时会把图转成适合这块屏的灰度图）。手机的 HEIC 照片请先转成 JPG。";
     static final String HINT_PICK = "点一张图 = 只用这一张；长按图片可以删除。";
     static final String HINT_MANAGE = "删除模式：点图片选中 / 取消（可以翻页继续选），再点“删除所选”。Kindle 自带的删不了。";
     private Blocks.Pager pager;
     private int pageNo;
     private String mode, file;   // 当前选择
+    private boolean infoOn;      // 屏保底部信息条（info=1）
+    private boolean infoBook = true;   // 信息条里写不写在读的书和进度（关 = 只写日期，info=2，#379）
+    private View infoBookRow, infoBookBtn;
+    private View infoBtn;
     private boolean hasSavedChoice;   // .vd-saver 是否已有显式选择
     private volatile int gen;    // 换页 / 重读时作废还在解码的上一批
 
@@ -108,6 +113,24 @@ public class ScreensaverActivity extends Activity {
         modes.addView(kindleBtn, weight());
         modes.addView(rotateBtn, rl);
         page.addView(modes);
+        // 正在读的书的封面（微信读书）：宿主用 vdminipanel 找封面画上去，找不到时按老做法（host/*/boot/lib/saver.sh saver_cover_draw）
+        coverBtn = Ui.button(this, "正在读的书封面", 17, false, new View.OnClickListener() {
+            @Override public void onClick(View v) { choose("cover", null); }
+        });
+        LinearLayout.LayoutParams cl = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        cl.topMargin = dp(8);
+        page.addView(coverBtn, cl);
+        // 今日卡片：桌面画好的日期、天气、阅读统计、继续阅读（BlocksHome.renderToday），宿主 saver_today_draw 画上去
+        todayBtn = Ui.button(this, "今日卡片（日期 · 天气 · 今天读了多久）", 17, false, new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                new File(SD_DIR, ".vd-today.png").delete();   // 回到桌面时马上画一张新的
+                choose("today", null);
+                if (!Blocks.on(ScreensaverActivity.this)) VeraToast.show(ScreensaverActivity.this, "今日卡片用的是方块风格首页的卡片：经典风格下会按 Kindle 自带的屏保显示");
+            }
+        });
+        LinearLayout.LayoutParams tl = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        tl.topMargin = dp(8);
+        page.addView(todayBtn, tl);
         LinearLayout transRow = new LinearLayout(this);
         transRow.setOrientation(LinearLayout.HORIZONTAL);
         transRow.setGravity(Gravity.CENTER_VERTICAL);
@@ -117,11 +140,36 @@ public class ScreensaverActivity extends Activity {
         transInfo.addView(Ui.text(this, "透明息屏", 16, true));
         transInfo.addView(Ui.text(this, "锁屏时保留正在看的页面，只叠一层透明 PNG", 13, false));
         transRow.addView(transInfo, weight());
-        transBtn = Ui.button(this, "已关闭", 15, false, new View.OnClickListener() {
-            @Override public void onClick(View v) { toggleTrans(); }
+        transBtn = Ui.switchView(this, transMode, new Icons.Toggle.Listener() {
+            @Override public void onToggle(boolean on) { if (on != transMode) toggleTrans(); }
         });
         transRow.addView(transBtn);
         page.addView(transRow);
+        // 屏保底部信息条（#257）：日期 + 自带阅读器在读的书和进度（宿主 saver.sh saver_info_draw）
+        LinearLayout infoRow = new LinearLayout(this);
+        infoRow.setOrientation(LinearLayout.HORIZONTAL);
+        infoRow.setGravity(Gravity.CENTER_VERTICAL);
+        infoRow.setPadding(0, dp(6), 0, dp(4));
+        LinearLayout infoTxt = new LinearLayout(this);
+        infoTxt.setOrientation(LinearLayout.VERTICAL);
+        infoTxt.addView(Ui.text(this, "显示日期和在读进度", 16, true));
+        infoTxt.addView(Ui.text(this, "屏保底部一行：几月几日 星期几 · 自带阅读器最近在读的书和进度", 13, false));
+        infoRow.addView(infoTxt, weight());
+        infoRow.addView(infoBtn = Ui.switchView(this, infoOn, new Icons.Toggle.Listener() {
+            @Override public void onToggle(boolean on) { if (on != infoOn) { infoOn = on; if (infoBookRow != null) infoBookRow.setVisibility(on ? View.VISIBLE : View.GONE); choose(mode != null ? mode : "kindle", file); } }
+        }));
+        page.addView(infoRow);
+        LinearLayout bookRow = new LinearLayout(this);
+        bookRow.setOrientation(LinearLayout.HORIZONTAL);
+        bookRow.setGravity(Gravity.CENTER_VERTICAL);
+        bookRow.setPadding(dp(16), 0, 0, dp(4));
+        bookRow.addView(Ui.text(this, "也写在读的书和进度（关掉只显示日期）", 14, false), weight());
+        bookRow.addView(infoBookBtn = Ui.switchView(this, infoBook, new Icons.Toggle.Listener() {
+            @Override public void onToggle(boolean on) { if (on != infoBook) { infoBook = on; choose(mode != null ? mode : "kindle", file); } }
+        }));
+        infoBookRow = bookRow;
+        bookRow.setVisibility(infoOn ? View.VISIBLE : View.GONE);
+        page.addView(bookRow);
         page.addView(Ui.rule(this, 2, Color.BLACK));
         LinearLayout picHead = new LinearLayout(this);
         picHead.setOrientation(LinearLayout.HORIZONTAL);
@@ -352,9 +400,9 @@ public class ScreensaverActivity extends Activity {
     private void showFound() {
         int bad = 0;
         for (Item it : items) if (it.why != null) bad++;
-        foundText.setText(found(nSd, nVd) + (bad > 0 ? "，" + bad + " 张用不了" : "")
+        foundText.setText(L.t(found(nSd, nVd) + (bad > 0 ? "，" + bad + " 张用不了" : "")
                 + (elsewhere.length() > 0 ? "\n有图片放错了文件夹，屏保读不到" : "")
-                + (cacheNote != null ? "\n" + cacheNote + "（PNG / JPG 照常使用）" : ""));
+                + (cacheNote != null ? "\n" + cacheNote + "（PNG / JPG 照常使用）" : "")));
     }
 
     /** “找到 N 张你的图片”：分开说两个文件夹各几张，一张都没有时说下一步做什么。 */
@@ -373,7 +421,12 @@ public class ScreensaverActivity extends Activity {
         mode = null; file = null; hasSavedChoice = false;
         java.util.Map<String, String> m = HostLink.kv(SEL);
         String md = m.get("mode");
-        if ("kindle".equals(md) || "rotate".equals(md) || "one".equals(md)) { mode = md; file = m.get("file"); hasSavedChoice = true; }
+        if ("kindle".equals(md) || "rotate".equals(md) || "one".equals(md) || "cover".equals(md) || "today".equals(md)) { mode = md; file = m.get("file"); hasSavedChoice = true; }
+        infoOn = "1".equals(m.get("info")) || "2".equals(m.get("info"));
+        infoBook = !"2".equals(m.get("info"));
+        if (infoBtn != null) Ui.setSwitch(infoBtn, infoOn);
+        if (infoBookBtn != null) Ui.setSwitch(infoBookBtn, infoBook);
+        if (infoBookRow != null) infoBookRow.setVisibility(infoOn ? View.VISIBLE : View.GONE);
         transMode = "1".equals(HostLink.kv(HostLink.KFB + "settings").get("KFB_SAVER_TRANS"));
         updateTransBtn();
     }
@@ -386,9 +439,7 @@ public class ScreensaverActivity extends Activity {
 
     private void updateTransBtn() {
         if (transBtn == null) return;
-        transBtn.setText(transMode ? "已开启" : "已关闭");
-        transBtn.setBackground(Ui.frame(this, transMode));
-        transBtn.setTextColor(transMode ? Color.WHITE : Color.BLACK);
+        Ui.setSwitch(transBtn, transMode);
     }
 
     private void toggleTrans() {
@@ -410,10 +461,14 @@ public class ScreensaverActivity extends Activity {
             for (Item it : items) if (!"kindle".equals(it.key) && it.why == null) usable++;
             s = usable > 0 ? "正在用：轮换全部图片（" + usable + " 张）" : "正在用：轮换全部图片（还没有图，先用 Kindle 自带的）";
         }
+        else if ("cover".equals(mode)) s = "正在用：正在读的书的封面（微信读书；没找到封面时用你的图或 Kindle 自带的）";
+        else if ("today".equals(mode)) s = "正在用：今日卡片（日期、天气、今天读了多久、继续阅读；回到桌面时更新）";
         else s = "正在用：Kindle 自带的屏保";
         modeText.setText(s);
         markMode(kindleBtn, "kindle".equals(mode) || mode == null);
         markMode(rotateBtn, "rotate".equals(mode));
+        markMode(coverBtn, "cover".equals(mode));
+        markMode(todayBtn, "today".equals(mode));
     }
 
     private void choose(String m, String f) {
@@ -421,7 +476,7 @@ public class ScreensaverActivity extends Activity {
             new File(SD_DIR).mkdirs();
             File tmp = new File(SD_DIR, ".vd-saver.tmp");
             FileWriter w = new FileWriter(tmp);
-            w.write("mode=" + m + "\n" + (f != null ? "file=" + f + "\n" : ""));
+            w.write("mode=" + m + "\n" + (f != null ? "file=" + f + "\n" : "") + (infoOn ? (infoBook ? "info=1\n" : "info=2\n") : ""));
             w.close();
             if (!tmp.renameTo(new File(SEL))) throw new java.io.IOException("rename");
             new File(SEL).setReadable(true, false);
@@ -557,7 +612,7 @@ public class ScreensaverActivity extends Activity {
 
     private void updateDelBtn() {
         if (delBtn == null) return;
-        delBtn.setText(picked.isEmpty() ? "删除所选" : "删除所选（" + picked.size() + "）");
+        delBtn.setText(L.t(picked.isEmpty() ? "删除所选" : "删除所选（" + picked.size() + "）"));
         delBtn.setEnabled(!picked.isEmpty());
     }
 
@@ -602,7 +657,7 @@ public class ScreensaverActivity extends Activity {
                 for (String k : keys) {
                     String name = SaverDelete.nameOf(k), why;
                     if (k.startsWith("vd/")) {
-                        byte[] raw = HostReq.run(ScreensaverActivity.this, "saverdel", name, null, 12000L);
+                        byte[] raw = HostReq.run(ScreensaverActivity.this, "saverdel", name, name, 12000L);   // 名字也放第二行：宿主第一行只留 ASCII（#218-6）
                         why = SaverDelete.hostReply(raw == null ? null : new String(raw, java.nio.charset.Charset.forName("UTF-8")));
                         if (raw == null && HostReq.dirBroken) why = HostReq.BROKEN_MSG;
                     } else {

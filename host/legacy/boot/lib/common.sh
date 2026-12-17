@@ -19,12 +19,14 @@ SYS=/mnt/base-us/system/veradroid          # 数据：rootfs、data、日志、�
 SYSTEM_IMG=/mnt/base-us/veradroid-sys.img   # vfat /mnt/base-us 上的 ext4 系统盘（PW5 等）
 # 日志 / 标记 / 备份的位置（veradroid/logs、state、backup）和根目录旧文件的搬迁：tidy.sh
 [ -f "$VD/boot/lib/tidy.sh" ] && . "$VD/boot/lib/tidy.sh"
+[ -f "$VD/boot/lib/rollback.sh" ] && . "$VD/boot/lib/rollback.sh"   # 一键回到上一版
 # 更新前备份的设置和“已备份的数据”（列出 / 删除）：backup.sh
 [ -f "$VD/boot/lib/backup.sh" ] && . "$VD/boot/lib/backup.sh"
 # 书和媒体放在 Kindle 的大空间里（VeraDroid-Media，用户自己开关；docs/media-on-kindle.md）：media.sh
 VM_NEEDS_NS=1   # 3.0 内核（hostns）上 Android 在宿主进不去的私有挂载命名空间里：开机后叠不了可写层，那种机型不提供这个功能（media.sh vm_ns_ok）
 VM_STYLE=bind   # legacy 也用挂载点（和 pw6 / k49 一样）：data/media/0/<目录> 是挂载点。符号链接那种做法（link）在老机型上用不了：Android 的 /sdcard 走 sdcard 守护进程（FUSE），它不认符号链接（读链接直接 ENOSYS），应用在 /sdcard/Books 里什么都看不到（r110 门测在 3.0 / 4.1 模拟器上实测）
 [ -f "$VD/boot/lib/media.sh" ] && . "$VD/boot/lib/media.sh"
+[ -f "$VD/boot/lib/kvocab.sh" ] && . "$VD/boot/lib/kvocab.sh"   # Kindle 查过的生词给桌面的生词本
 # 有的机型（KT6，eink-emulator 实测）loop 节点只有 /dev/loop/N，没有 /dev/loopN，`mount -o loop` 找不到空闲设备。
 # 先试 mount -o loop，不行就自己挑一个空闲节点用 busybox losetup 绑定。
 # 3.0 内核：ext3 的用户扩展属性（user.*）只有带 user_xattr 挂载才有；PW2 5.12 固件的 mkfs.ext3 不把它写进超级块的默认挂载选项
@@ -522,16 +524,31 @@ vd_slog() {
     echo "[$(date '+%Y-%m-%d %H:%M:%S') up=$(cut -d' ' -f1 /proc/uptime)] $*" 2>/dev/null >> "$VD_START_LOG"
     return 0
 }
-vd_notice() { # 中文 英文 [秒数，默认 15]
+# 界面语言（docs/i18n.md）：桌面“设置 → 语言”写 settings.conf 的 VD_LANG=zh|en|ja；没有这一项 = auto（中英两段一起显示，老样子）
+vd_lang() {
+    vl=${VD_LANG:-}
+    [ -n "$vl" ] || vl=$(sed -n 's/^VD_LANG=//p' "$SYS/settings.conf" 2>/dev/null | tail -1)
+    case "$vl" in zh|en|ja) echo "$vl" ;; *) echo auto ;; esac
+}
+# 按语言挑一句：vd_tr "中文" "English" ["日本語"]。auto = 中文、空一行、英文；日文没给时查 boot/notice-ja.txt（英文<TAB>日文），再没有用英文
+vd_tr() {
+    case "$(vd_lang)" in
+        zh) printf '%s' "$1" ;;
+        en) printf '%s' "$2" ;;
+        ja) if [ -n "$3" ]; then printf '%s' "$3"
+            else vt_j=$(awk -F '\t' -v k="$2" '$1 == k { print $2; exit }' "$VD/boot/notice-ja.txt" 2>/dev/null); printf '%s' "${vt_j:-$2}"; fi ;;
+        *) printf '%s\n\n%s' "$1" "$2" ;;
+    esac
+}
+vd_notice() { # 中文 英文 [秒数，默认 15] [日文，不给就查 notice-ja.txt]
     t "notice: $2"
     vd_slog "NOT STARTED: $2 | $1"
     vn_s=${3:-15}; vn_i=0
+    vn_msg=$(vd_tr "$1" "$2" "$4"); vn_log=$(vd_tr "日志" "Log" "ログ"); [ "$(vd_lang)" = auto ] && vn_log="日志 log"
     while :; do
-        if ! { [ -x "$FBINK" ] && "$FBINK" -q -c -m -M -t regular=$KFONT,px=36 "$1
+        if ! { [ -x "$FBINK" ] && "$FBINK" -q -c -m -M -t regular=$KFONT,px=36 "$vn_msg
 
-$2
-
-日志 log: veradroid/logs/start.log" 2>/dev/null; }; then
+$vn_log: veradroid/logs/start.log" 2>/dev/null; }; then
             eips -c >/dev/null 2>&1; eips 1 3 "VeraDroid: $2" >/dev/null 2>&1; eips 1 6 "log: veradroid/logs/start.log" >/dev/null 2>&1
         fi
         [ $vn_i -ge $vn_s ] && break

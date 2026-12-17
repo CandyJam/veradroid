@@ -80,16 +80,16 @@ android_freeze() {
 }
 android_thaw() {
     rm -f $W/idlefz
-    vinput_reset thaw
-    cpu_gov_restore 2>/dev/null || true
-    [ -f $W/net.offline ] || net_resume
-    freezer_setup || return 1
+    vinput_reset thaw; perf_mark "thaw.a vinput_reset"
+    cpu_gov_restore 2>/dev/null || true; perf_mark "thaw.a cpu_gov_restore"
+    [ -f $W/net.offline ] || net_resume; perf_mark "thaw.a net_resume"
+    freezer_setup || return 1; perf_mark "thaw.a freezer_setup"
     if fz_signal; then
         kill -CONT $(ns_pids) 2>/dev/null
         echo THAWED > $FZ/state
         return 0
     fi
-    wd_hold
+    wd_hold; perf_mark "thaw.a wd_hold"
     echo THAWED > $FZ/freezer.state
     wd_release_later
 }
@@ -99,18 +99,24 @@ android_thaw() {
 # 解法：解冻前把名为 watchdog 的那个线程单独放进自冻结的子组 $FZ/wd，先解冻其余线程，
 # 4 秒后各 Handler 已经跑完积压的检查消息（mCompleted=true），再把它放回去。stop.sh 停 Android 时不分步（要尽快杀掉）。
 # 兜底日志：freeze.sh 也会被 stop.sh / sleep.sh 单独 source，那时 common.sh 的 t() 未必已定义
+type perf_mark >/dev/null 2>&1 || perf_mark() { :; }
 type t >/dev/null 2>&1 || t() { echo "[$(date +%H:%M:%S) up=$(cut -d' ' -f1 /proc/uptime)] $*" >> "${LOG:-/mnt/base-us/system/veradroid/veradroid.log}" 2>/dev/null; }
 wd_hold() {
     case "$0" in *stop.sh) return 0 ;; esac
     [ -d $FZ/wd ] && return 0
     case "$(cat $FZ/freezer.state 2>/dev/null)" in FROZEN|FREEZING) ;; *) return 0 ;; esac
     # 一次 grep 找出来（以前每个进程、system_server 的每个线程各起一个 cat：100 多个线程，模拟器上要 1.5 秒，都算在解冻里）
+    # 上次找到的（性能：全量查找在模拟器上要 0.6 秒）：pid / tid 还是 system_server / watchdog 就直接用
+    ss=; wt=; read -r ss wt < $W/wd.cache 2>/dev/null
+    if [ -z "$wt" ] || [ "$(cat /proc/$ss/comm 2>/dev/null)" != system_server ] || [ "$(cat /proc/$ss/task/$wt/comm 2>/dev/null)" != watchdog ]; then
     ss=$(sed 's#^#/proc/#; s#$#/comm#' $FZ/cgroup.procs 2>/dev/null | xargs grep -lx system_server 2>/dev/null | head -n 1)
     ss=${ss#/proc/}; ss=${ss%/comm}
     [ -n "$ss" ] || return 0
     wt=$(grep -lx watchdog /proc/$ss/task/*/comm 2>/dev/null | head -n 1)
     wt=${wt%/comm}; wt=${wt##*/}
     [ -n "$wt" ] || return 0
+    echo "$ss $wt" > $W/wd.cache 2>/dev/null
+    fi
     mkdir $FZ/wd 2>/dev/null || return 0
     if echo FROZEN > $FZ/wd/freezer.state 2>/dev/null && echo $wt > $FZ/wd/tasks 2>/dev/null; then
         t "thaw: system_server watchdog thread $wt held 4s"

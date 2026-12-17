@@ -83,7 +83,25 @@
 #define KFB_Y8   KFB_DIR "/y8"
 #define KFB_FBY8 KFB_DIR "/fb.y8"
 #define KFB_Y8OK KFB_DIR "/y8.ok"
+#define KFB_LOCK KFB_DIR "/fb.lock"
 #define PAGE_Y8  3
+
+/* fb.lock (created by veradroid-epd next to its shared buffer): one word that says who is using the picture memory.
+   Why: libagl draws every GLES frame as two triangles, one after the other, straight into a framebuffer page, and with
+   onepage (all 512 MB models) that page is the one the bridge reads. The bridge reads a page late (settle / hold windows,
+   KFB_HOLD 35 + KFB_SETTLE 45 in the clear mode Mini uses for WeRead since 0.4.59), so a dialog, the keyboard or the
+   Mini panel coming up was often read while the next frame was half drawn: one triangle new, one old, a 45-degree edge
+   on the panel (group reports 12-10..12-12, KPW3 / KPW4 / KO2 / KPW6 / K8). Overlay frames written here in set() tore
+   the same way, by rows. Now a GLES frame takes the word in prepare() (before SurfaceFlinger draws) and gives it back in
+   set(); an overlay frame holds it while it writes; the bridge holds it while it converts a page. Each side waits a
+   bounded time (LOCK_WAIT_MS) and takes over a word older than LOCK_STALE_MS, so a crashed peer never blocks the other. */
+#define LOCK_FREE   0u
+#define LOCK_WRITER 1u
+#define LOCK_READER 2u
+#define LOCK_MAGIC  0x314c4456u      /* "VDL1" */
+#define LOCK_WAIT_MS  200
+#define LOCK_STALE_MS 1000
+enum { LK_STATE, LK_SINCE, LK_WSEQ, LK_RWAIT, LK_WWAIT, LK_WTIMEOUT, LK_TORN, LK_MAGIC, LK_N };
 #define DIM_DEFAULT 51
 
 /* the default gralloc's private_handle_t (gralloc_priv.h), C view */
@@ -138,6 +156,9 @@ struct ctx {
     unsigned long long sum_us;     /* all overlay frames: average cost in the dump */
     unsigned long n_rows_direct, n_rows_blend;
     unsigned long n_dim;      /* overlay frames with a dim layer */
+    volatile uint32_t *lk;    /* fb.lock, see LOCK_* (NULL: the bridge is older, no locking) */
+    int locked;               /* we hold fb.lock (from prepare() of a GLES frame, or inside set()) */
+    unsigned long n_lockwait, n_locktimeout;
 };
 
 static long long now_ns(void)
@@ -145,6 +166,52 @@ static long long now_ns(void)
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
     return (long long)ts.tv_sec * 1000000000LL + ts.tv_nsec;
+}
+
+static void lock_map(struct ctx *c)
+{
+    if (c->lk) return;
+    int fd = open(KFB_LOCK, O_RDWR | O_CLOEXEC);
+    if (fd < 0) return;
+    struct stat sb;
+    if (fstat(fd, &sb) == 0 && (size_t)sb.st_size >= LK_N * sizeof(uint32_t)) {
+        void *m = mmap(NULL, 4096, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+        if (m != MAP_FAILED) {
+            if (((volatile uint32_t *)m)[LK_MAGIC] == LOCK_MAGIC) c->lk = m;
+            else munmap(m, 4096);
+        }
+    }
+    close(fd);
+}
+
+/* take fb.lock before writing into a page the bridge may read (see LOCK_*) */
+static void wlock(struct ctx *c)
+{
+    if (!c->lk || c->locked) return;
+    long long t0 = now_ns() / 1000000LL;
+    int waited = 0;
+    for (;;) {
+        long long t = now_ns() / 1000000LL;
+        if (__sync_bool_compare_and_swap(&c->lk[LK_STATE], LOCK_FREE, LOCK_WRITER)) break;
+        uint32_t st = c->lk[LK_STATE];
+        if (st != LOCK_FREE && (uint32_t)t - c->lk[LK_SINCE] > LOCK_STALE_MS &&
+            __sync_bool_compare_and_swap(&c->lk[LK_STATE], st, LOCK_WRITER)) break;
+        if (t - t0 >= LOCK_WAIT_MS) { c->n_locktimeout++; c->lk[LK_WTIMEOUT]++; return; }   /* draw anyway */
+        if (!waited) { waited = 1; c->n_lockwait++; c->lk[LK_WWAIT]++; }
+        usleep(1000);
+    }
+    c->lk[LK_SINCE] = (uint32_t)(now_ns() / 1000000LL);
+    __sync_synchronize();
+    c->locked = 1;
+}
+
+static void wunlock(struct ctx *c)
+{
+    if (!c->locked) return;
+    c->locked = 0;
+    __sync_synchronize();
+    c->lk[LK_WSEQ]++;
+    __sync_bool_compare_and_swap(&c->lk[LK_STATE], LOCK_WRITER, LOCK_FREE);
 }
 
 static void notify(struct ctx *c, int page, int y0, int y1)
@@ -487,6 +554,7 @@ static int hwc_prepare(hwc_composer_device_1_t *dev, size_t n, hwc_display_conte
         if (f) { if (fscanf(f, "%d", &v) != 1) v = DIM_DEFAULT; fclose(f); }
         c->dim_cap = v < 0 ? -1 : v > 255 ? 255 : v;
         c->fb2_ok = access(KFB_FB2OK, F_OK) == 0;
+        lock_map(c);
         if (c->y8_want && !c->fby8_failed) {
             int y8ok = access(KFB_Y8OK, F_OK) == 0;
             c->y8_on = y8ok && fby8_map(c);
@@ -504,6 +572,8 @@ static int hwc_prepare(hwc_composer_device_1_t *dev, size_t n, hwc_display_conte
         if (ok && is_dim(c, l)) continue;
         l->compositionType = ok ? HWC_OVERLAY : HWC_FRAMEBUFFER;
     }
+    /* a GLES frame: SurfaceFlinger draws it into a framebuffer page right after this returns; set() gives the lock back */
+    if (!ok && c->fb) wlock(c);
     if (!ok && c->ovl_since_gles && c->fb) {
         /* GLES draws only what changed and takes the rest of the frame from its previous buffer: both pages must hold
            the picture that is on screen now (expanded from fb.y8 when coming from Y8 overlay, or copied from page 2) */
@@ -538,6 +608,7 @@ static int hwc_set(hwc_composer_device_1_t *dev, size_t n, hwc_display_contents_
     }
     list->retireFenceFd = -1;
     if (c->overlay && nl > 0) {
+        wlock(c);
         long long t0 = now_ns();
         /* in place, into the page that is on screen: only rows that differ are written, so we know what changed */
         int page = c->last_page;
@@ -656,6 +727,7 @@ static int hwc_set(hwc_composer_device_1_t *dev, size_t n, hwc_display_contents_
             c->last_us = (long)((now_ns() - t0) / 1000);
             c->sum_us += (unsigned long long)c->last_us;
             if (c->last_us > c->max_us) c->max_us = c->last_us;
+            wunlock(c);
             return 0;
         }
         if (ndim) {
@@ -744,6 +816,7 @@ static int hwc_set(hwc_composer_device_1_t *dev, size_t n, hwc_display_contents_
             c->n_gles++;
         }
     }
+    wunlock(c);
     return 0;
 }
 
@@ -794,11 +867,11 @@ static void hwc_register_procs(hwc_composer_device_1_t *dev, hwc_procs_t const *
 static void hwc_dump(hwc_composer_device_1_t *dev, char *buf, int len)
 {
     struct ctx *c = (struct ctx *)dev;
-    snprintf(buf, len, "hwc_kindle: %dx%d %ld Hz, frames written here %lu + unchanged %lu (last %ld us, max %ld us, avg %ld us), rows direct %lu blended %lu, GLES frames %lu, page syncs %lu, dim frames %lu (cap %d, page 2 %s, left page 2 %lu), force_gles=%d onepage=%d y8=%d (frames %lu)\n",
+    snprintf(buf, len, "hwc_kindle: %dx%d %ld Hz, frames written here %lu + unchanged %lu (last %ld us, max %ld us, avg %ld us), rows direct %lu blended %lu, GLES frames %lu, page syncs %lu, dim frames %lu (cap %d, page 2 %s, left page 2 %lu), force_gles=%d onepage=%d y8=%d (frames %lu), fb.lock %s (waits %lu, timeouts %lu)\n",
              c->w, c->h, 1000000000L / c->period_ns, c->n_ovl, c->n_same, c->last_us, c->max_us,
              (c->n_ovl + c->n_same) ? (long)(c->sum_us / (c->n_ovl + c->n_same)) : 0L, c->n_rows_direct, c->n_rows_blend,
              c->n_gles, c->n_sync, c->n_dim, c->dim_cap, c->fb2_ok ? (c->fb2_failed ? "failed" : "yes") : "no bridge", c->n_leave2,
-             c->force_gles, c->onepage, c->y8_on, c->n_y8);
+             c->force_gles, c->onepage, c->y8_on, c->n_y8, c->lk ? "on" : "off", c->n_lockwait, c->n_locktimeout);
 }
 
 static int hwc_get_configs(hwc_composer_device_1_t *dev, int disp, uint32_t *configs, size_t *num)

@@ -183,7 +183,7 @@ public class LockSettingsActivity extends Activity {
         if (msg == null || (step != OLD_FOR_CHANGE && step != OLD_FOR_OFF)) return;
         long w = LockScreen.waitMs(this);
         if (w > 0) {
-            msg.setText("已连续输错 " + LockScreen.fails(this) + " 次，请 " + LockScreen.waitText(w) + "后再试");
+            msg.setText(L.t("已连续输错 " + LockScreen.fails(this) + " 次，请 " + LockScreen.waitText(w) + "后再试"));
             handler.postDelayed(waitTick, w + 100);
         } else {
             msg.setText(" ");
@@ -205,17 +205,17 @@ public class LockSettingsActivity extends Activity {
         case OLD_FOR_CHANGE: case OLD_FOR_OFF:
             if (LockScreen.waitMs(this) > 0) { waitMsg(); showDots(); return; }
             if (!LockScreen.check(this, pin)) {
-                if (LockScreen.waitMs(this) > 0) waitMsg(); else msg.setText("密码不对（已错 " + LockScreen.fails(this) + " 次）");
+                if (LockScreen.waitMs(this) > 0) waitMsg(); else msg.setText(L.t("密码不对（已错 " + LockScreen.fails(this) + " 次）"));
                 showDots();
                 return;
             }
             if (step == OLD_FOR_OFF) { LockScreen.clear(this); VeraToast.show(this, "锁屏密码已关闭"); step = IDLE; render(); return; }
             step = NEW1; render(); return;
         case NEW1:
-            if (!LockScreen.valid(pin)) { msg.setText("要 4–6 位数字"); showDots(); return; }
+            if (!LockScreen.valid(pin)) { msg.setText(L.t("要 4–6 位数字")); showDots(); return; }
             first = pin; step = NEW2; render(); return;
         default:
-            if (!pin.equals(first)) { first = null; step = NEW1; render(); msg.setText("两次不一样，请重新输入"); return; }
+            if (!pin.equals(first)) { first = null; step = NEW1; render(); msg.setText(L.t("两次不一样，请重新输入")); return; }
             if (LockScreen.set(this, pin)) VeraToast.show(this, "锁屏密码已设置"); else VeraToast.show(this, "没能保存密码");
             step = IDLE; render();
         }

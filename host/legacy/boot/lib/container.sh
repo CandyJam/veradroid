@@ -23,6 +23,18 @@ touch_setup() {
     t "pt keys=${KFB_KEYS:-none}"
 }
 
+# 回到 Android 前把 fb0/rotate 恢复成开 Android 时用的值（$W/fb0.rotate.run，display_start 记下）：Kindle 原系统横屏是 1 / 3、
+# 自动旋转可能翻到 2，留着会让显示和触摸错位（#396 #397）。没有记录（旧版本开的）时只按老规矩处理 2 -> 0（KPW4 / Voyage 竖屏就是 3）
+fb_rot_fix() {
+    [ -w /sys/class/graphics/fb0/rotate ] || return 0
+    _rc=$(tr -dc '0-9' < /sys/class/graphics/fb0/rotate 2>/dev/null)
+    [ -n "$_rc" ] || return 0
+    if [ -f $W/fb0.rotate.run ]; then _rw=$(tr -dc '0-9' < $W/fb0.rotate.run 2>/dev/null); else [ "$_rc" = 2 ] || return 0; _rw=0; fi
+    _rw=${_rw:-0}
+    [ "$_rc" = "$_rw" ] && return 0
+    echo "$_rw" > /sys/class/graphics/fb0/rotate 2>/dev/null && t "${1:-display}: reset fb0/rotate $_rc -> $_rw"
+    return 0
+}
 display_prepare() {
     rm -rf $X; mkdir -p $X/ctl
     if [ -x "$FBINK" ]; then
@@ -135,7 +147,9 @@ hwc_prepare() {
     case "${KFB_DIM:-20}" in off) echo -1 > $X/hwc.dim ;; ''|*[!0-9]*) echo 51 > $X/hwc.dim ;;
         *) d=${KFB_DIM}; [ "$d" -gt 100 ] && d=100; echo $((d * 255 / 100)) > $X/hwc.dim ;; esac
     # framework 项目：只有支持的镜像认这些开关文件，老镜像看不见它们；开启立省 16–30 MB 显存
-    if [ "${KFB_HWC:-1}" = 1 ] && [ "${KFB_ONEPAGE:-0}" = 1 ]; then touch $X/onepage; else rm -f $X/onepage; fi
+    # 单页只在 hwcomposer.kindle 真的在用时开：没有它时 SurfaceFlinger 的软件 GLES 直接画进显示桥正在读的那一页，读到画了一半
+    # 的帧就是三角形 / 斜线花屏（2026-12-12，Mini 的系统镜像没有这个模块）。有它时两边由 fb.lock 同步（android/hwcomposer）。
+    if [ "${KFB_HWC:-1}" = 1 ] && [ "${KFB_ONEPAGE:-0}" = 1 ] && [ ! -e $X/hwc.off ]; then touch $X/onepage; else rm -f $X/onepage; fi
     if [ "${KFB_RGB565:-0}" = 1 ]; then touch $X/rgb565; else rm -f $X/rgb565; fi
     if y8_enabled; then touch $X/y8; else rm -f $X/y8; fi
 }
@@ -171,6 +185,7 @@ display_start() {
             fi
         fi
     fi
+    [ -r /sys/class/graphics/fb0/rotate ] && tr -dc '0-9' < /sys/class/graphics/fb0/rotate > $W/fb0.rotate.run 2>/dev/null || true
     : > $W/epd.log   # 追加方式打开：watchdog 的 log_cap 截短它时，显示桥接着写在新的末尾（不会留下空洞）
     case "${KFB_SCROLLWFM:-0}" in 1|a2) _sa2=1 ;; *) _sa2=0 ;; esac
     $VD/bin/veradroid-epd run $X/fb $X/epd.fifo $X/ctl --w ${viewWidth:-1272} --h ${viewHeight:-1696} --contrast ${KFB_CONTRAST:-1.3} --dither ${KFB_DITHER:-3} --flash ${KFB_FLASH:-0} --invert ${KFB_INVERT:-0} --lightf ${KFB_LIGHTF:-0} --darken ${KFB_DARKEN:-0} --y8 $(y8_enabled && echo 1 || echo 0) --mode ${KFB_MODE:-0} --settle ${KFB_SETTLE:-120} --hold ${KFB_HOLD:-70} --qpass ${KFB_QPASS:-0} --anim-mode ${KFB_ANIM_MODE:-0} --anim-dir ${KFB_ANIM_DIR:-2} --anim-steps ${KFB_ANIM_STEPS:-12} --anim-min ${KFB_ANIM_MIN:-60} --scroll-delay ${KFB_SCROLLDELAY:-500} --scroll-style ${KFB_SCROLLSTYLE:-1} --scroll-a2 $_sa2 $(rot_args) >>$W/epd.log 2>&1 &
@@ -685,6 +700,8 @@ run_in_ns() {
             mount -t tmpfs -o ro,size=4k tmpfs "$_bp" 2>/dev/null || true
         fi
     done
+    # 电量镜像：安卓看到的电量 / 充电和 Kindle 桌面、面板一样（status.sh batmirror_setup，#246 #263）
+    type batmirror_setup >/dev/null 2>&1 && batmirror_setup "$R"
     # BatteryStatsService 的 KernelWakelockReader 每隔几分钟读 /proc/wakelocks 或 /d/wakeup_sources（/d -> /sys/kernel/debug）；
     # 文件不存在会触发 KernelWakelockReader Slog.wtf，0 字节空文件又会触发 BatteryStatsImpl "All kernel wakelocks had time of zero / were set stale"
     # Slog.wtf（用户诊断 实证：dropbox 积压百余份 wtf）。先 rw 挂载 tmpfs 写入表头+1 条静态占位记录再 remount ro（busybox mount 不支持 ro->remount,rw），双路彻底静音且保持宿主 debugfs 隔离。

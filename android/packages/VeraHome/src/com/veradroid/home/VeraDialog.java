@@ -33,14 +33,17 @@ final class VeraDialog {
 
         Builder(Activity a) { this.a = a; }
 
-        Builder title(String s) { title = s; return this; }
-        Builder message(String s) { message = s; return this; }
+        Builder title(String s) { title = L.t(s); return this; }
+        Builder message(String s) { message = L.t(s); return this; }
         Builder view(View v) { extra = v; return this; }
-        Builder items(String[] s, OnPick p) { items = s; pick = p; return this; }
+        Builder items(String[] s, OnPick p) { items = L.t(s); pick = p; return this; }
         Builder selected(int i) { selected = i; return this; }
-        Builder negative(String label, Runnable action) { negative = label; negativeAction = action; return this; }
-        Builder positive(String label, Runnable action) { positive = label; positiveKeepOpen = false; positiveAction = action; return this; }
-        Builder positive(String label, boolean keepOpen, Runnable action) { positive = label; positiveKeepOpen = keepOpen; positiveAction = action; return this; }
+        /** 第十八轮：右上角“⋮”的菜单——贴着右上角往下掉的窄菜单（约半屏宽），不再是屏幕正中的大对话框。 */
+        Builder dropdown() { dropdown = true; return this; }
+        private boolean dropdown;
+        Builder negative(String label, Runnable action) { negative = L.t(label); negativeAction = action; return this; }
+        Builder positive(String label, Runnable action) { positive = L.t(label); positiveKeepOpen = false; positiveAction = action; return this; }
+        Builder positive(String label, boolean keepOpen, Runnable action) { positive = L.t(label); positiveKeepOpen = keepOpen; positiveAction = action; return this; }
 
         Dialog show() {
             if (a == null || a.isFinishing() || a.isDestroyed()) return null;
@@ -61,7 +64,7 @@ final class VeraDialog {
 
             LinearLayout box = new LinearLayout(a);
             box.setOrientation(LinearLayout.VERTICAL);
-            box.setPadding(dp(22), dp(18), dp(22), dp(16));
+            box.setPadding(dp(24), dp(22), dp(24), dp(18));
             if (hideIme != null) {
                 box.setOnClickListener(new View.OnClickListener() {
                     @Override public void onClick(View v) { hideIme.run(); }
@@ -69,19 +72,21 @@ final class VeraDialog {
             }
             GradientDrawable bg = new GradientDrawable();
             bg.setColor(Color.WHITE);
-            bg.setStroke(2, Color.BLACK);
-            bg.setCornerRadius(dp(4));
+            bg.setStroke(Blocks.stroke(a), Color.BLACK);
+            bg.setCornerRadius(Blocks.radius(a));
             box.setBackground(bg);
             // 方块风格：对话框也是直角双线框 + 投影，选项是直角框，选中的黑底
             final boolean blk = Blocks.on(a);
             if (blk) {
                 box.setBackground(Blocks.frameDouble(a));
-                box.setPadding(dp(22), dp(18), dp(22) + Blocks.shade(a), dp(16) + Blocks.shade(a));
+                box.setPadding(dp(24), dp(22), dp(24) + Blocks.shade(a), dp(18) + Blocks.shade(a));
             }
+            if (dropdown) { int sh = blk ? Blocks.shade(a) : 0; box.setPadding(dp(18), dp(4), dp(18) + sh, dp(4) + sh); }
 
             if (title != null && title.length() > 0) {
-                TextView t = Ui.text(a, title, 24, true);
-                t.setPadding(0, 0, 0, dp(6));
+                TextView t = Ui.text(a, title, 23, false);   // 第八轮：对话框标题用宋体
+                Fonts.title(t);
+                t.setPadding(0, 0, 0, dp(8));
                 box.addView(t);
             }
 
@@ -89,7 +94,8 @@ final class VeraDialog {
             body.setOrientation(LinearLayout.VERTICAL);
             if (message != null && message.length() > 0) {
                 TextView m = Ui.text(a, message, 16, false);
-                m.setTextColor(blk ? Color.BLACK : Color.DKGRAY);   // 方块风格只用纯黑白
+                m.setTextColor(Color.BLACK);   // 只用纯黑白（以前经典风格是深灰字，墨水屏上发虚）
+                m.setLineSpacing(0, 1.15f);
                 m.setPadding(0, dp(4), 0, dp(12));
                 body.addView(m);
             }
@@ -101,22 +107,33 @@ final class VeraDialog {
                 body.addView(extra, lp);
             }
             if (items != null) {
+                // 选项是一张列表：行与行之间 1 像素细线，选中的那一项粗体 + 右边一个对勾。
+                // 以前每一项一个框、选中的整块黑底白字，一屏选项全是框，选中项又是一大块黑（翻开对话框时要刷一大片）
                 for (int i = 0; i < items.length; i++) {
                     final int at = i;
+                    LinearLayout r = new LinearLayout(a);
+                    r.setOrientation(LinearLayout.HORIZONTAL);
+                    r.setGravity(Gravity.CENTER_VERTICAL);
+                    r.setMinimumHeight(dp(52));
+                    r.setPadding(dp(4), dp(8), dp(4), dp(8));
                     TextView b = Ui.text(a, items[i], 17, i == selected);
                     b.setGravity(Gravity.CENTER_VERTICAL);
-                    b.setPadding(dp(14), dp(13), dp(14), dp(13));
-                    b.setBackground(blk ? (i == selected ? Blocks.plainFilled(a) : Blocks.plain(a)) : Ui.frame(a, i == selected));
-                    if (i == selected) b.setTextColor(Color.WHITE);
-                    b.setOnClickListener(new View.OnClickListener() {
+                    r.addView(b, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+                    if (i == selected) {
+                        LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(dp(20), dp(20));
+                        cp.leftMargin = dp(12);
+                        r.addView(new Icons.IconView(a, Icons.Kind.CHECK), cp);
+                    }
+                    r.setClickable(true);
+                    r.setOnClickListener(new View.OnClickListener() {
                         @Override public void onClick(View v) {
                             d.dismiss();
                             if (pick != null) pick.onPick(at);
                         }
                     });
-                    LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-                    lp.topMargin = dp(5);
-                    body.addView(b, lp);
+                    Ui.fast(r);
+                    if (i > 0) body.addView(Ui.rule(a, Blocks.hairline(a), Color.BLACK));
+                    body.addView(r, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
                 }
             }
 
@@ -213,9 +230,16 @@ final class VeraDialog {
                 w.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
                 w.setWindowAnimations(0);
                 w.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);   // 墨水屏不压暗背景，黑框已经够清楚
-                int width = (int) (a.getResources().getDisplayMetrics().widthPixels * 0.86);
+                int width = (int) (a.getResources().getDisplayMetrics().widthPixels * (dropdown ? 0.5 : 0.86));
+                if (dropdown) width = Math.max(width, dp(260));
                 w.setLayout(width, ViewGroup.LayoutParams.WRAP_CONTENT);
-                if (inputField != null) {
+                if (dropdown) {
+                    w.setGravity(Gravity.TOP | Gravity.END);
+                    WindowManager.LayoutParams lp = w.getAttributes();
+                    lp.x = dp(10);
+                    lp.y = dp(64);
+                    w.setAttributes(lp);
+                } else if (inputField != null) {
                     w.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE | WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN);
                     w.setGravity(Gravity.TOP | Gravity.CENTER_HORIZONTAL);
                     WindowManager.LayoutParams lp = w.getAttributes();
@@ -246,7 +270,7 @@ final class VeraDialog {
     /** 翻页小按钮：方框里一个画出来的箭头（不靠字体里有没有 ▲ ▼）；到头了变灰。 */
     static View pageButton(Context c, Icons.Kind k, boolean blk, View.OnClickListener l) {
         android.widget.FrameLayout f = new android.widget.FrameLayout(c) {
-            @Override public void setEnabled(boolean e) { super.setEnabled(e); setAlpha(e ? 1f : 0.35f); }
+            @Override public void setEnabled(boolean e) { super.setEnabled(e); View k = getChildAt(0); if (k != null) k.setVisibility(e ? View.VISIBLE : View.INVISIBLE); }   // 到头了不显示箭头（不用半透明灰）
         };
         f.setBackground(blk ? Blocks.plain(c) : Ui.frame(c, false));
         int s = Ui.dp(c, 20);

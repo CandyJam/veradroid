@@ -51,10 +51,10 @@ public class TransferActivity extends Activity {
         LinearLayout top = new LinearLayout(this);
         top.setOrientation(LinearLayout.HORIZONTAL);
         top.setGravity(Gravity.CENTER_VERTICAL);
-        top.addView(Icons.bar(this, Icons.Kind.BACK, 30, new View.OnClickListener() {
+        top.addView(Icons.bar(this, Icons.Kind.BACK, Blocks.CLASSIC_BACK, new View.OnClickListener() {
             @Override public void onClick(View v) { finish(); }
         }));
-        TextView title = Ui.text(this, "从手机管理", 26, true);
+        TextView title = Ui.text(this, "从手机管理", Blocks.CLASSIC_TITLE, true);
         title.setPadding(dp(12), 0, 0, 0);
         top.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         page.addView(top);
@@ -109,9 +109,23 @@ public class TransferActivity extends Activity {
             LinearLayout card = Blocks.boxed(this, state, url, pin, qrView, qrHint);
             page.addView(card, at, Blocks.match());
             ((LinearLayout.LayoutParams) buttons.getLayoutParams()).topMargin = dp(12);
+            // 第十五轮：框里不再三行粗体——状态是一行小字，地址常规字，PIN 用宋体大字（要抄的就是它）
+            state.setTextSize(Ui.textSp(14) * Ui.uiScale(this));
+            Fonts.apply(state, false);
+            Blocks.label(state);
+            Fonts.apply(url, false);
+            Fonts.title(pin);
+            pin.setTextSize(Ui.textSp(40) * Ui.uiScale(this));
+        } else {   // 第十九轮：经典风格也不再三行粗体——状态小字、地址常规，只有 PIN 保持粗体
+            state.setTextSize(Ui.textSp(15) * Ui.uiScale(this));
+            Fonts.apply(state, false);
+            Fonts.apply(url, false);
+            url.setTextSize(Ui.textSp(20) * Ui.uiScale(this));
         }
 
-        TextView hint = Ui.text(this, "手机或电脑连同一个 Wi-Fi，用浏览器打开上面的地址，输入 PIN：传书和 APK、管理文件夹和应用、查看存储和内存占用、截屏、SSH 诊断和日志都在那个网页里。只在同一个 Wi-Fi 里能打开；" + idleText() + "没人用会自动关闭。", 16, false);
+        // 新版：三步，一步一行（以前一大段说明）
+        TextView hint = Ui.text(this, "1  手机连上和 Kindle 同一个 Wi-Fi\n2  扫码，或在浏览器输入上面的地址\n3  输入 PIN，就能传书、装应用", 16, false);
+        hint.setLineSpacing(0, 1.35f);
         hint.setPadding(0, dp(14), 0, dp(8));
         page.addView(hint);
 

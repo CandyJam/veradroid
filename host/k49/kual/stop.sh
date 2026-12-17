@@ -20,9 +20,12 @@ $2" 2>&1 >/dev/null) || continue
 }
 log() { mkdir -p $VD/logs 2>/dev/null && echo "[$(date '+%F %T')] KUAL stop: $1" >> $VD/logs/start.log 2>/dev/null || true; }
 if [ "$(id -u 2>/dev/null)" != 0 ]; then
-    for su in /var/local/kmc/bin/su /usr/bin/su /bin/su; do
+    # 先找真能给 root 的 su（su -c 'id -u' 得 0），再 exec 过去只跑一次（以前脚本自己失败也会换下一个 su 再跑一遍）；VD_KUAL_SU 防止 su 给的不是 root 时来回套
+    SELF=$0; case "$SELF" in /*) ;; *) SELF="$(pwd)/$SELF" ;; esac
+    [ -n "${VD_KUAL_SU:-}" ] || for su in /var/local/mkk/su /var/local/kmc/bin/su /var/local/kmc/kindlehf/bin/su /usr/bin/su /bin/su; do
         [ -x "$su" ] || continue
-        "$su" -c "sh '$0'" </dev/null && exit 0
+        [ "$("$su" -c 'id -u' </dev/null 2>/dev/null)" = 0 ] || continue
+        exec "$su" -c "VD_KUAL_SU=1 sh '$SELF'" </dev/null
     done
     say "VeraDroid：需要 root 权限" "请确认越狱已生效。" "VeraDroid: root needed"; sleep 6; exit 1
 fi

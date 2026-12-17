@@ -158,7 +158,7 @@ public class AppDisplayActivity extends Activity {
         root.setPadding(dp(16), dp(10), dp(16), dp(10));
         LinearLayout hd = new LinearLayout(this);
         hd.setOrientation(LinearLayout.HORIZONTAL); hd.setGravity(Gravity.CENTER_VERTICAL);
-        hd.addView(Icons.bar(this, Icons.Kind.BACK, 28, new View.OnClickListener() {
+        hd.addView(Icons.bar(this, Icons.Kind.BACK, Blocks.CLASSIC_BACK, new View.OnClickListener() {
             @Override public void onClick(View v) { onBackPressed(); }
         }));
         TextView t = Ui.text(this, label + " · 应用优化", 23, true); t.setPadding(dp(10), 0, 0, 0);
@@ -186,7 +186,7 @@ public class AppDisplayActivity extends Activity {
                 Store.prefs(AppDisplayActivity.this, "home").edit().remove("appdisp_" + pkg).remove("bgkeep_" + pkg).commit();
                 AppFont.set(AppDisplayActivity.this, pkg, 0f);
                 if (!hostKeep) Cleaner.setKeepAlive(AppDisplayActivity.this, pkg, false);
-                if (newHost) AppProf.save(pkg, ""); else HostLink.cmd("appdisp home");
+                if (newHost) { AppProf.save(pkg, ""); CommunityProf.share(AppDisplayActivity.this, pkg, ""); } else HostLink.cmd("appdisp home");
                 UiMode.guide(AppDisplayActivity.this, label + " 已恢复默认推荐配置");
                 finish();
             }
@@ -209,14 +209,15 @@ public class AppDisplayActivity extends Activity {
             ? (src.startsWith("u") ? "当前已启用独立配置。" : src.equals("b") ? "当前使用内置预设（" + AppProf.summary(AppProf.lookup(table, pkg)[1]) + "）。" : "当前沿用全局默认配置。")
               + "选择“跟随”即恢复全局配置；点选下方选项可查看效果说明，点击右上角“完成”或直接返回即可自动保存。"
             : "选择“跟随”即沿用全局配置，调整完成后点击右上角“完成”或直接返回即可自动保存。"), 13, false);
-        hint.setTextColor(Blocks.on(this) ? Color.BLACK : Color.DKGRAY); hint.setPadding(0, dp(2), 0, dp(8)); body.addView(hint);
+        hint.setTextColor(Color.BLACK); hint.setPadding(0, dp(2), 0, dp(8)); body.addView(hint);
 
         if (!expert) {
             // 小白模式：放 6 个最核心且小白最常用的选项（刷新模式、对比度、浅色过滤漂白、深色加深、字号、保持后台）
             section(body, "常用应用优化（小白模式 · 退出自动保存）");
             for (Knob k : knobs) {
                 if ("KFB_SMOOTH".equals(k.key) || "KFB_CONTRAST".equals(k.key)
-                    || "KFB_LIGHTF".equals(k.key) || "KFB_DARKEN".equals(k.key)) {
+                    || "KFB_LIGHTF".equals(k.key) || "KFB_DARKEN".equals(k.key) || "PKTAP".equals(k.key)
+                    || "TOPGAP".equals(k.key)) {
                     k.seg = segKnob(body, k);
                 }
             }
@@ -236,7 +237,7 @@ public class AppDisplayActivity extends Activity {
                     }
                 });
             }
-            TextView tip = Ui.text(this, "提示：修改后返回即自动保存；如需调整弹窗边框、滚动惯性、加粗字体、独立 DPI 等进阶参数，请前往「我的 → 使用模式」切换至资深模式。", 13, false);
+            TextView tip = Ui.text(this, "提示：修改后返回即自动保存；如需调整弹窗边框、滚动惯性、加粗字体、独立 DPI 等进阶参数，请前往「我的 › 使用模式」切换至资深模式。", 13, false);
             tip.setPadding(0, dp(12), 0, dp(4));
             body.addView(tip);
         } else {
@@ -245,7 +246,7 @@ public class AppDisplayActivity extends Activity {
             for (Knob k : knobs) {
                 if (!newHost && !k.key.startsWith("KFB_")) continue;
                 if (k.key.startsWith("OEC_W") || k.key.equals("KEEPALIVE") || k.key.equals("BGSTOP") || k.key.equals("SLIM")) gBg.add(k);
-                else if (k.key.startsWith("OEC_")) gLayout.add(k);
+                else if (k.key.startsWith("OEC_") || k.key.equals("PKTAP") || k.key.equals("TOPGAP")) gLayout.add(k);
                 else gRefresh.add(k);
             }
             section(body, "一、刷新与画质");
@@ -269,7 +270,7 @@ public class AppDisplayActivity extends Activity {
                 });
         }
 
-        status = Ui.text(this, "", 13, false); status.setTextColor(Blocks.on(this) ? Color.BLACK : Color.DKGRAY);
+        status = Ui.text(this, "", 13, false); status.setTextColor(Color.BLACK);
         status.setPadding(0, dp(6), 0, dp(4)); body.addView(status);
 
         if (Blocks.on(this)) {
@@ -288,6 +289,7 @@ public class AppDisplayActivity extends Activity {
         }
         w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
         load();
+        if (pkg.length() > 0) CommunityProf.askOnce(this);   // 第一次进来问一次要不要匿名分享
     }
 
     private void section(LinearLayout root, String title) {
@@ -322,7 +324,7 @@ public class AppDisplayActivity extends Activity {
         LinearLayout item = new LinearLayout(this);
         item.setOrientation(LinearLayout.VERTICAL);
         item.setPadding(0, dp(10), 0, dp(4));
-        TextView h = Ui.text(this, title, 14, true); h.setTextColor(Blocks.on(this) ? Color.BLACK : Color.DKGRAY);
+        TextView h = Ui.text(this, title, 14, true); h.setTextColor(Color.BLACK);
         h.setPadding(0, 0, 0, dp(4)); item.addView(h);
         Seg s = new Seg(this, labels, 13, l);
         item.addView(s, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -368,6 +370,7 @@ public class AppDisplayActivity extends Activity {
         if (newHost) {
             // 全选“跟随”：有内置推荐的应用存成 "-"（不然内置的会回来），没有的就删掉这一行
             AppProf.save(pkg, spec.length() > 0 ? spec : AppProf.builtin(table, pkg) ? "-" : "");
+            CommunityProf.share(this, pkg, spec);   // 同意过匿名分享才传
             return;
         }
         Store.prefs(this, "home").edit().putString("appdisp_" + pkg, spec).commit();

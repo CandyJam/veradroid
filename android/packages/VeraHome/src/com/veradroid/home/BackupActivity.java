@@ -35,6 +35,7 @@ public class BackupActivity extends Activity {
     private LinearLayout list;
     private PageScrollView sv;
     private TextView pageNo;
+    private Blocks.Pager bpager;
     private Map<String, String> st;
     private volatile boolean busy;
 
@@ -122,12 +123,19 @@ public class BackupActivity extends Activity {
         page.addView(actions);
         sv.setOnPage(new Runnable() { @Override public void run() { pages(); } });
         Blocks.restyle(this, page, title, actions, "Backups");
+        if (Blocks.on(this)) {   // 方块风格：“上一页 / 页码 / 下一页”换成统一的翻页条，底栏只留“刷新”
+            for (int i = actions.getChildCount() - 1; i >= 0; i--) if (actions.getChildCount() > 1 && i < actions.getChildCount() - 1) actions.removeViewAt(i);
+            bpager = new Blocks.Pager(this, new Blocks.Pager.Listener() { @Override public void onPage(int dir) { if (sv.page(dir)) sv.firePage(); } });
+            page.addView(bpager, page.indexOfChild(actions), Blocks.gap(this, 8));
+            actions.getChildAt(0).setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        }
         line("正在读取…", 18, false);
     }
 
     private void pages() {
         int n = sv.pages();
         pageNo.setText(n > 1 ? sv.currentPage() + " / " + n : "");
+        if (bpager != null) bpager.set(sv.currentPage(), Math.max(1, n));
     }
 
     /** 问宿主（verb = null：列表；否则 backupdel arg），答复里都带着新的列表。 */
@@ -213,7 +221,8 @@ public class BackupActivity extends Activity {
         final List<Item> items = items();
         int deletable = 0, delKb = 0;
         for (Item it : items) if (!it.locked()) { deletable++; delKb += it.kb; }
-        line("共 " + items.size() + " 份，占 " + size(HostLink.num(st, "total_kb", 0)) + "；Kindle 剩余 " + size(HostLink.num(st, "free_kb", 0)) + "。", 18, true);
+        if (Blocks.on(this)) line(items.size() + " 份 · 占 " + size(HostLink.num(st, "total_kb", 0)) + " · Kindle 剩余 " + size(HostLink.num(st, "free_kb", 0)), 15, false);   // 第十七轮：一行常规小字，不再是粗体整句
+        else line("共 " + items.size() + " 份，占 " + size(HostLink.num(st, "total_kb", 0)) + "；Kindle 剩余 " + size(HostLink.num(st, "free_kb", 0)) + "。", 18, true);
         // 现在的设置 + 更改
         LinearLayout mr = new LinearLayout(this);
         mr.setGravity(Gravity.CENTER_VERTICAL);
@@ -230,7 +239,7 @@ public class BackupActivity extends Activity {
         if (last != null) line(last, 14, false);
         if ("1".equals(st.get("busy"))) line("正在安装更新，等装完再删。", 15, true);
         else if ("1".equals(st.get("pending"))) line("这次更新的备份要等第一次开机核对完书库才能删。", 14, false);
-        list.addView(Ui.rule(this, 2, Color.BLACK));
+        list.addView(Blocks.on(this) ? Blocks.hair(this) : Ui.rule(this, 2, Color.BLACK));
         if (items.isEmpty()) { line("没有备份。", 18, false); pagesLater(); return; }
         for (final Item it : items) {
             LinearLayout r = new LinearLayout(this);
@@ -238,7 +247,7 @@ public class BackupActivity extends Activity {
             r.setPadding(0, dp(8), 0, dp(8));
             LinearLayout col = new LinearLayout(this);
             col.setOrientation(LinearLayout.VERTICAL);
-            col.addView(Ui.text(this, kindLabel(it.kind, it.light, it.part), 18, true));
+            col.addView(Ui.text(this, kindLabel(it.kind, it.light, it.part), 18, !Blocks.on(this)));
             String sub = (it.time == null || it.time.length() == 0 ? "" : it.time + " · ") + size(it.kb);
             if ("root".equals(it.where)) sub += " · 在 Kindle 根目录（旧版位置）";
             col.addView(Ui.text(this, sub, 14, false));
@@ -250,9 +259,10 @@ public class BackupActivity extends Activity {
                 lk.setGravity(Gravity.CENTER);
                 r.addView(lk);
             } else {
-                r.addView(Ui.button(this, "删除", 15, false, new View.OnClickListener() {
+                View.OnClickListener del = new View.OnClickListener() {
                     @Override public void onClick(View v) { confirmOne(it); }
-                }));
+                };
+                r.addView(Blocks.on(this) ? Blocks.button(this, "删除", false, del) : Ui.button(this, "删除", 15, false, del));
             }
             list.addView(r);
             list.addView(Ui.rule(this, 1, Color.BLACK));
@@ -261,7 +271,7 @@ public class BackupActivity extends Activity {
             final int dn = deletable, dk = delKb;
             LinearLayout ar = new LinearLayout(this);
             ar.setPadding(0, dp(12), 0, dp(4));
-            ar.addView(Ui.button(this, "全部删除（" + dn + " 份，" + size(dk) + "）", 16, true, new View.OnClickListener() {
+            ar.addView(Ui.button(this, "全部删除（" + dn + " 份，" + size(dk) + "）", 16, false, new View.OnClickListener() {   // 删除不用黑底主按钮（第二十轮起经典风格也一样）
                 @Override public void onClick(View v) { confirmAll(items, dn, dk); }
             }), new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
             list.addView(ar);

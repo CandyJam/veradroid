@@ -44,18 +44,18 @@ public class FilePickerActivity extends Activity {
         LinearLayout hd = new LinearLayout(this);
         hd.setOrientation(LinearLayout.HORIZONTAL);
         hd.setGravity(Gravity.CENTER_VERTICAL);
-        hd.addView(Icons.bar(this, Icons.Kind.BACK, 28, new View.OnClickListener() {
+        hd.addView(Icons.bar(this, Icons.Kind.BACK, Blocks.CLASSIC_BACK, new View.OnClickListener() {
             @Override public void onClick(View v) {
                 if (ROOT.equals(dir.getAbsolutePath())) finish(); else open(dir.getParentFile());
             }
         }));
-        TextView t = Ui.text(this, "选择文件", 24, true); t.setPadding(dp(10), 0, 0, 0);
+        TextView t = Ui.text(this, "选择文件", Blocks.CLASSIC_TITLE, true); t.setPadding(dp(10), 0, 0, 0);
         hd.addView(t);
         root.addView(hd);
-        path = Ui.text(this, "", 14, false); path.setTextColor(Color.DKGRAY);
+        path = Ui.text(this, "", 14, false); path.setTextColor(Color.BLACK);
         path.setPadding(0, dp(4), 0, dp(6));
         root.addView(path);
-        View pathRule = Ui.rule(this, 1, Color.LTGRAY);
+        View pathRule = Ui.rule(this, 1, Color.BLACK);
         root.addView(pathRule);
         if (Blocks.on(this)) { buildBlocks(root, hd, pathRule); return; }
 
@@ -191,7 +191,7 @@ public class FilePickerActivity extends Activity {
             TextView n = Ui.text(this, (f.isDirectory() ? "📁 " : "📄 ") + f.getName(), 18, true);
             r.addView(n);
             TextView s = Ui.text(this, f.isDirectory() ? "文件夹" : (f.length() / 1024) + " KB", 12, false);
-            s.setTextColor(Color.DKGRAY); r.addView(s);
+            s.setTextColor(Color.BLACK); r.addView(s);
             r.setOnClickListener(new View.OnClickListener() {
                 @Override public void onClick(View v) {
                     if (f.isDirectory()) { open(f); return; }
@@ -204,7 +204,7 @@ public class FilePickerActivity extends Activity {
                     finish();
                 }
             });
-            r.addView(Ui.rule(this, 1, Color.LTGRAY));
+            r.addView(Ui.rule(this, 1, Color.BLACK));
             list.addView(r);
         }
     }

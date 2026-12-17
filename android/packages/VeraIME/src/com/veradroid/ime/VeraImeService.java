@@ -56,7 +56,8 @@ public class VeraImeService extends InputMethodService {
     private CandidateBar bar;
     private TextView composing, optionsKey;
     private final List<TextView> letterKeys = new ArrayList<TextView>();
-    private TextView shiftKey, modeKey, spaceKey, commaKey, periodKey;
+    private TextView modeKey, spaceKey, commaKey, periodKey;
+    private IconKey shiftKey;
     private int rowH = 140;
     private int lastScreenW, lastScreenH, lastDensityDpi;
     private float lastFontScale;
@@ -65,6 +66,9 @@ public class VeraImeService extends InputMethodService {
     private long lastShiftTap = 0;
     private boolean uriField = false, emailField = false;
     private boolean userChinese = true;   // 用户自己按“中/英”选的模式；密码 / 网址框临时切英文后要回到它
+    /** かな mode (docs/i18n.md): letters typed into the same buffer, shown and committed as kana (Kana.java); chinese stays true.
+     *  The mode key cycles 中 → EN → かな only when kanaOn (Japanese system language, or prefs "kana"). */
+    private boolean kana = false, userKana = false, kanaOn = false;
     /** Edit panel (copy / paste / cursor) shown instead of the letter keys; selecting = arrows extend the selection. */
     private boolean editMode = false, selecting = false;
     private int selAnchor = -1;
@@ -114,6 +118,7 @@ public class VeraImeService extends InputMethodService {
         SharedPreferences sp = getSharedPreferences("ime", MODE_PRIVATE);
         predictOn = sp.getBoolean("predict", true);
         learnOn = sp.getBoolean("learn", true);
+        kanaOn = sp.getBoolean("kana", "ja".equals(java.util.Locale.getDefault().getLanguage()));
         try {
             ClipboardManager cm = clipboard();
             if (cm != null) cm.addPrimaryClipChangedListener(clipListener);
@@ -138,21 +143,24 @@ public class VeraImeService extends InputMethodService {
 
     private TextView text(String s, float sp, boolean bold) {
         TextView t = new TextView(this);
-        t.setText(s);
+        t.setText(Tr.t(this, s));   // 界面语言跟随系统（Tr.java）
         t.setTextSize(sp);
         t.setTextColor(Color.BLACK);
         if (bold) t.setTypeface(Typeface.DEFAULT_BOLD);
         return t;
     }
 
+    /** 键框线宽：和桌面的框线一样（PW6 上 2 像素；以前 dp(2) = 4 像素，一屏键盘全是粗黑框，显得笨重）。 */
+    private int keyStroke() { return Math.max(2, Math.round(getResources().getDisplayMetrics().density * 1.1f)); }
+
     private StateListDrawable keyBackground() {
         GradientDrawable normal = new GradientDrawable();
         normal.setColor(Color.WHITE);
-        normal.setStroke(dp(2), Color.BLACK);
+        normal.setStroke(keyStroke(), Color.BLACK);
         normal.setCornerRadius(0);   // 直角框（#115：圆角框和方块风格不搭，墨水屏上圆角边也会抖成灰点）
         GradientDrawable pressed = new GradientDrawable();
         pressed.setColor(Color.BLACK);
-        pressed.setStroke(dp(2), Color.BLACK);
+        pressed.setStroke(keyStroke(), Color.BLACK);
         pressed.setCornerRadius(0);   // 直角框（#115：圆角框和方块风格不搭，墨水屏上圆角边也会抖成灰点）
         StateListDrawable s = new StateListDrawable();
         s.addState(new int[] { android.R.attr.state_pressed }, pressed);
@@ -161,13 +169,29 @@ public class VeraImeService extends InputMethodService {
         return s;
     }
 
-    private TextView key(String label, float weight, View.OnClickListener l) {
-        TextView t = text(label, keySp, false);
+    /** 主键（回车）：黑底白图标，按下反过来；一屏键盘只有它是黑的，手指一眼就找到。 */
+    private StateListDrawable primaryBackground() {
+        GradientDrawable normal = new GradientDrawable();
+        normal.setColor(Color.BLACK);
+        normal.setStroke(keyStroke(), Color.BLACK);
+        GradientDrawable pressed = new GradientDrawable();
+        pressed.setColor(Color.WHITE);
+        pressed.setStroke(keyStroke(), Color.BLACK);
+        StateListDrawable s = new StateListDrawable();
+        s.addState(new int[] { android.R.attr.state_pressed }, pressed);
+        s.addState(new int[] {}, normal);
+        return s;
+    }
+
+    private void styleKey(TextView t, float weight, View.OnClickListener l, boolean primary) {
         t.setGravity(Gravity.CENTER);
-        t.setBackground(keyBackground());
-        t.setTextColor(new android.content.res.ColorStateList(
-            new int[][] { { android.R.attr.state_pressed }, { android.R.attr.state_selected }, {} },
-            new int[] { Color.WHITE, Color.WHITE, Color.BLACK }));
+        t.setBackground(primary ? primaryBackground() : keyBackground());
+        t.setTextColor(primary
+            ? new android.content.res.ColorStateList(new int[][] { { android.R.attr.state_pressed }, {} },
+                new int[] { Color.BLACK, Color.WHITE })
+            : new android.content.res.ColorStateList(
+                new int[][] { { android.R.attr.state_pressed }, { android.R.attr.state_selected }, {} },
+                new int[] { Color.WHITE, Color.WHITE, Color.BLACK }));
         t.setClickable(true);
         t.setFocusable(false);
         t.setSoundEffectsEnabled(false);
@@ -175,14 +199,55 @@ public class VeraImeService extends InputMethodService {
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, weight);
         lp.setMargins(dp(3), dp(2), dp(3), dp(2));
         t.setLayoutParams(lp);
+    }
+
+    private TextView key(String label, float weight, View.OnClickListener l) {
+        TextView t = text(label, keySp, false);
+        styleKey(t, weight, l, false);
         return t;
+    }
+
+    /** 画图标的功能键（Shift / 退格 / 回车）；回车是黑底主键 */
+    private IconKey iconKey(int icon, String word, float weight, View.OnClickListener l) {
+        IconKey t = new IconKey(this, icon, Tr.t(this, word));
+        styleKey(t, weight, l, icon == IconKey.ENTER);
+        return t;
+    }
+
+    private TextView backKey(float weight) {
+        return iconKey(IconKey.BACKSPACE, "退格", weight, new View.OnClickListener() {
+            @Override public void onClick(View v) { backspace(); }
+        });
+    }
+
+    private TextView enterKey(float weight) {
+        return iconKey(IconKey.ENTER, "回车", weight, new View.OnClickListener() {
+            @Override public void onClick(View v) { enter(); }
+        });
+    }
+
+    /** 键盘顶上一条 2 像素的线：键盘和页面分开，不像以前那样浮在白纸上。 */
+    private static final class TopRule extends android.graphics.drawable.Drawable {
+        private final android.graphics.Paint p = new android.graphics.Paint();
+        private final int h;
+        TopRule(int h) { this.h = h; }
+        @Override public void draw(android.graphics.Canvas c) {
+            android.graphics.Rect b = getBounds();
+            p.setColor(Color.WHITE);
+            c.drawRect(b, p);
+            p.setColor(Color.BLACK);
+            c.drawRect(b.left, b.top, b.right, b.top + h, p);
+        }
+        @Override public void setAlpha(int a) { }
+        @Override public void setColorFilter(android.graphics.ColorFilter f) { }
+        @Override public int getOpacity() { return android.graphics.PixelFormat.OPAQUE; }
     }
 
     @Override public View onCreateInputView() {
         root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(Color.WHITE);
-        root.setPadding(dp(6), dp(2), dp(6), dp(4));
+        root.setBackground(new TopRule(keyStroke()));
+        root.setPadding(dp(6), dp(4), dp(6), dp(4));
 
         // Fixed height: the candidate bar must not make the keyboard jump under the finger when the first
         // pinyin letter turns into candidates. Adapt height cleanly to landscape panels so row 4 is never clipped.
@@ -210,10 +275,11 @@ public class VeraImeService extends InputMethodService {
         top.setOrientation(LinearLayout.HORIZONTAL);
         top.setGravity(Gravity.CENTER_VERTICAL);
         top.setPadding(dp(8), 0, dp(3), 0);
-        composing = text("", 18, true);
+        composing = text("", 18, false);
+        composing.setLetterSpacing(0.06f);
         composing.setSingleLine(true);
         top.addView(composing, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        optionsKey = text("选项", 16, false);
+        optionsKey = text("选项", 15, false);
         optionsKey.setGravity(Gravity.CENTER);
         optionsKey.setPadding(dp(14), 0, dp(2), 0);
         optionsKey.setSoundEffectsEnabled(false);
@@ -284,6 +350,7 @@ public class VeraImeService extends InputMethodService {
         // 变体是枚举值，不是位：以前按位与 PASSWORD(0x80)，网页输入框(0xa0)、搜索过滤框(0xb0)也被当成密码框切成英文，
         // 而且之后所有普通输入框都一直是英文。现在密码 / 网址 / 邮箱框临时用英文，别的框回到用户自己选的模式。
         chinese = userChinese;
+        kana = userKana && chinese;
         passwordField = false;
         uriField = false;
         emailField = false;
@@ -299,7 +366,7 @@ public class VeraImeService extends InputMethodService {
                 || var == InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD))
                 || (cls == InputType.TYPE_CLASS_NUMBER && var == InputType.TYPE_NUMBER_VARIATION_PASSWORD);
             passwordField = password;
-            if (password) chinese = false;
+            if (password) { chinese = false; kana = false; }
             numeric = cls == InputType.TYPE_CLASS_NUMBER
                 || cls == InputType.TYPE_CLASS_PHONE
                 || cls == InputType.TYPE_CLASS_DATETIME;
@@ -308,6 +375,7 @@ public class VeraImeService extends InputMethodService {
                 || var == InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS);
             if (uriField || emailField) {
                 chinese = false;
+                kana = false;
                 numeric = false;
                 symbols = false;
             }
@@ -553,22 +621,33 @@ public class VeraImeService extends InputMethodService {
 
     private void updateCandidates() {
         if (bar == null || composing == null) return;
-        if (optionsMode) { composing.setText("输入法选项"); bar.setSource(null); return; }
+        if (optionsKey != null) optionsKey.setText(Tr.t(this, optionsMode ? "返回" : "选项"));
+        if (optionsMode) { composing.setText(Tr.t(this, "输入法选项")); bar.setSource(null); return; }
         if (editMode) {
-            composing.setText(selecting ? "编辑 · 选择中：用方向键扩大选区" : "编辑");
+            composing.setText(Tr.t(this, selecting ? "编辑 · 选择中：用方向键扩大选区" : "编辑"));
             bar.setSource(null);
             return;
         }
-        if (numeric) { composing.setText("数字"); bar.setSource(null); return; }
-        if (symbols) { composing.setText("符号 / 网址"); bar.setSource(null); return; }
+        if (numeric) { composing.setText(Tr.t(this, "数字")); bar.setSource(null); return; }
+        if (symbols) { composing.setText(Tr.t(this, "符号 / 网址")); bar.setSource(null); return; }
         if (!chinese) {
             composing.setText("English");
             bar.setSource(null);
             return;
         }
+        if (kana) {
+            if (pinyin.length() == 0) { composing.setText("かな"); bar.setSource(null); return; }
+            final String[] k = kanaCands();
+            composing.setText(Kana.hiragana(pinyin, false));
+            bar.setSource(new CandidateBar.Source() {
+                @Override public boolean has(int i) { return i < k.length; }
+                @Override public String get(int i) { return k[i]; }
+            });
+            return;
+        }
         if (!composingNow()) {
             final List<PinyinDecoder.Cand> p = predictions;
-            composing.setText(p != null ? "联想" : "拼音输入");
+            composing.setText(Tr.t(this, p != null ? "联想" : "拼音输入"));
             bar.setSource(p == null ? null : new CandidateBar.Source() {
                 @Override public boolean has(int i) { return i < p.size(); }
                 @Override public String get(int i) { return p.get(i).text; }
@@ -593,8 +672,23 @@ public class VeraImeService extends InputMethodService {
             Log.d(TAG, "decode " + pinyin + " " + (SystemClock.uptimeMillis() - t0) + " ms, " + dec.visited + " nodes; bar " + bar.describe());
     }
 
+    /** かな candidates: hiragana, katakana, the letters as typed */
+    private String[] kanaCands() {
+        String h = Kana.hiragana(pinyin, true);
+        String raw = pinyin.toString().replace("'", "");
+        return h.equals(raw) ? new String[] { h } : new String[] { h, Kana.katakana(h), raw };
+    }
+
     /** A candidate was tapped (or chosen with space / punctuation). */
     private void pick(int index) {
+        if (kana) {
+            String[] k = kanaCands();
+            if (pinyin.length() == 0 || index >= k.length) return;
+            pinyin.setLength(0);
+            commitRaw(k[index]);
+            updateCandidates();
+            return;
+        }
         if (!composingNow()) {
             List<PinyinDecoder.Cand> p = predictions;
             if (p == null || index >= p.size()) return;
@@ -673,6 +767,7 @@ public class VeraImeService extends InputMethodService {
 
     /** choose the best candidate until nothing is left (space, punctuation) */
     private void finishAll() {
+        if (kana) { if (pinyin.length() > 0) pick(0); else updateCandidates(); return; }
         for (int guard = 0; guard < 64 && hasLetters(); guard++) {
             if (decoder == null || (decoder.decode(pinyin.toString(), contextId()) != null && !decoder.has(0))) {
                 picks.add(new Pick(pinyin.toString().replace("'", ""), pinyin.toString(), new PinyinDecoder.Cand()));
@@ -724,38 +819,67 @@ public class VeraImeService extends InputMethodService {
         getSharedPreferences("ime", MODE_PRIVATE).edit().putBoolean(k, v).apply();
     }
 
+    /** 选项页的一行：左边说明，右边状态（开 / 关 / 条数）；整行一个键，按下反白 */
+    private TextView[] optionRow(LinearLayout row, String label, String state) {
+        LinearLayout k = new LinearLayout(this);
+        k.setOrientation(LinearLayout.HORIZONTAL);
+        k.setGravity(Gravity.CENTER_VERTICAL);
+        k.setPadding(dp(18), 0, dp(18), 0);
+        k.setBackground(keyBackground());
+        k.setClickable(true);
+        k.setSoundEffectsEnabled(false);
+        android.content.res.ColorStateList col = new android.content.res.ColorStateList(
+            new int[][] { { android.R.attr.state_pressed }, {} }, new int[] { Color.WHITE, Color.BLACK });
+        TextView l = text(label, editKeySp * 0.85f, false);
+        l.setTextColor(col);
+        l.setDuplicateParentStateEnabled(true);
+        l.setSingleLine(true);
+        l.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        TextView r = text(state, editKeySp * 0.85f, true);
+        r.setTextColor(col);
+        r.setDuplicateParentStateEnabled(true);
+        k.addView(l, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        k.addView(r);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f);
+        k.setLayoutParams(lp);
+        row.addView(k);
+        return new TextView[] { l, r };
+    }
+
     /** Options page, same 4-row height as the letters:  联想 / 学习 / 清除输入记录 / 返回键盘 */
     private void buildOptions() {
         LinearLayout r1 = row();
-        final TextView pk = editButton(r1, "联想（上屏后显示可能的下一个词）：" + (predictOn ? "开" : "关"), 1f, null);
-        pk.setOnClickListener(new View.OnClickListener() {
+        final TextView[] pk = optionRow(r1, "联想：上屏后给出下一个词", predictOn ? "开" : "关");
+        ((View) pk[0].getParent()).setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 predictOn = !predictOn; setPref("predict", predictOn);
-                pk.setText("联想（上屏后显示可能的下一个词）：" + (predictOn ? "开" : "关"));
+                pk[1].setText(Tr.t(VeraImeService.this, predictOn ? "开" : "关"));
             }
         });
         keyboard.addView(r1, rowParams());
         LinearLayout r2 = row();
-        final TextView lk = editButton(r2, "记住我打的词：" + (learnOn ? "开" : "关"), 1f, null);
-        lk.setOnClickListener(new View.OnClickListener() {
+        final TextView[] lk = optionRow(r2, "记住我打的词", learnOn ? "开" : "关");
+        ((View) lk[0].getParent()).setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 learnOn = !learnOn; setPref("learn", learnOn);
-                lk.setText("记住我打的词：" + (learnOn ? "开" : "关"));
+                lk[1].setText(Tr.t(VeraImeService.this, learnOn ? "开" : "关"));
             }
         });
         keyboard.addView(r2, rowParams());
         LinearLayout r3 = row();
-        final TextView ck = editButton(r3, clearLabel(), 1f, null);
-        ck.setOnClickListener(new View.OnClickListener() {
+        final TextView[] ck = optionRow(r3, "清除输入记录", clearCount());
+        ((View) ck[0].getParent()).setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
                 long now = SystemClock.uptimeMillis();
                 if (clearArmed > 0 && now - clearArmed < 5000) {
                     clearUser();
                     clearArmed = 0;
-                    ck.setText("已清除输入记录");
+                    ck[0].setText(Tr.t(VeraImeService.this, "已清除输入记录"));
+                    ck[1].setText(Tr.t(VeraImeService.this, clearCount()));
                 } else {
                     clearArmed = now;
-                    ck.setText("再点一次确认清除（不能恢复）");
+                    ck[0].setText(Tr.t(VeraImeService.this, "再点一次确认清除，不能恢复"));
+                    ck[1].setText("");
                 }
             }
         });
@@ -763,6 +887,11 @@ public class VeraImeService extends InputMethodService {
         LinearLayout r4 = row();
         editButton(r4, "返回键盘", 1f, new View.OnClickListener() { @Override public void onClick(View v) { openOptions(false); } });
         keyboard.addView(r4, rowParams());
+    }
+
+    private String clearCount() {
+        int n = user == null ? 0 : user.phraseCount() + user.pairCount();
+        return n + " 条";
     }
 
     private String clearLabel() {
@@ -816,24 +945,24 @@ public class VeraImeService extends InputMethodService {
         keyboard.addView(row2, rowParams());
 
         LinearLayout row3 = row();
-        shiftKey = key("Shift", 1.5f, new View.OnClickListener() {
+        shiftKey = iconKey(IconKey.SHIFT, "Shift", 1.5f, new View.OnClickListener() {
             @Override public void onClick(View v) { onShiftClick(); }
         });
-        shiftKey.setTextSize(smallKeySp);
         row3.addView(shiftKey);
         for (char c : "zxcvbnm".toCharArray()) addLetter(row3, c);
-        TextView back = key("退格", 1.5f, new View.OnClickListener() {
-            @Override public void onClick(View v) { backspace(); }
-        });
-        back.setTextSize(smallKeySp);
-        row3.addView(back);
+        row3.addView(backKey(1.5f));
         keyboard.addView(row3, rowParams());
 
         LinearLayout row4 = row();
         modeKey = key("中", 1.2f, new View.OnClickListener() {
             @Override public void onClick(View v) {
                 if (chinese && composingNow()) finishAll();
-                chinese = !chinese; userChinese = chinese; shift = false; caps = false; lastShiftTap = 0; pinyin.setLength(0); predictions = null; clearContext();
+                // 中 → EN → (かな) → 中
+                if (kana) { kana = false; chinese = true; }
+                else if (chinese) chinese = false;
+                else if (kanaOn) { chinese = true; kana = true; }
+                else chinese = true;
+                userChinese = chinese; userKana = kana; shift = false; caps = false; lastShiftTap = 0; pinyin.setLength(0); predictions = null; clearContext();
                 updateKeyLabels(); updateCandidates();
             }
         });
@@ -868,7 +997,7 @@ public class VeraImeService extends InputMethodService {
             }
         }));
         row4.addView(editKey());
-        row4.addView(key("回车", 1.6f, new View.OnClickListener() { @Override public void onClick(View v) { enter(); } }));
+        row4.addView(enterKey(1.6f));
         keyboard.addView(row4, rowParams());
 
         updateKeyLabels();
@@ -892,11 +1021,7 @@ public class VeraImeService extends InputMethodService {
         abc.setTextSize(smallKeySp);
         r4.addView(abc);
         addDigit(r4, '0');
-        TextView back = key("退格", 1.5f, new View.OnClickListener() {
-            @Override public void onClick(View v) { backspace(); }
-        });
-        back.setTextSize(smallKeySp);
-        r4.addView(back);
+        r4.addView(backKey(1.5f));
         r4.addView(key("符", 1.2f, new View.OnClickListener() {
             @Override public void onClick(View v) {
                 settleComposing();
@@ -904,9 +1029,9 @@ public class VeraImeService extends InputMethodService {
             }
         }));
         r4.addView(editKey());
-        r4.addView(key("回车", 1.6f, new View.OnClickListener() { @Override public void onClick(View v) { enter(); } }));
+        r4.addView(enterKey(1.6f));
         keyboard.addView(r4, rowParams());
-        if (composing != null) composing.setText("数字");
+        if (composing != null) composing.setText(Tr.t(this, "数字"));
     }
 
     /** URL / symbol page: . / : ? = & % and the rest of what a book-source URL needs. */
@@ -928,14 +1053,10 @@ public class VeraImeService extends InputMethodService {
             @Override public void onClick(View v) { space(); }
         }));
         r4.addView(editKey());
-        r4.addView(key("退格", 1.5f, new View.OnClickListener() {
-            @Override public void onClick(View v) { backspace(); }
-        }));
-        r4.addView(key("回车", 1.6f, new View.OnClickListener() {
-            @Override public void onClick(View v) { enter(); }
-        }));
+        r4.addView(backKey(1.5f));
+        r4.addView(enterKey(1.6f));
         keyboard.addView(r4, rowParams());
-        if (composing != null) composing.setText("符号 / 网址");
+        if (composing != null) composing.setText(Tr.t(this, "符号 / 网址"));
     }
 
 
@@ -962,6 +1083,10 @@ public class VeraImeService extends InputMethodService {
         updateCandidates();
     }
 
+    private void editIcon(LinearLayout row, int icon, String word, View.OnClickListener l) {
+        row.addView(iconKey(icon, word, 1f, l));
+    }
+
     private TextView editButton(LinearLayout row, String label, float weight, View.OnClickListener l) {
         TextView k = key(label, weight, l);
         k.setTextSize(editKeySp);
@@ -972,7 +1097,7 @@ public class VeraImeService extends InputMethodService {
     /**
      * Edit panel, same 4-row height as the letters so nothing moves on the panel:
      *   全选 复制 剪切 粘贴 / 选择 行首 上移 行尾 / 撤销 左移 下移 右移 / 返回键盘 退格 回车
- *   (the system font has no arrow glyphs, so the labels are words)
+ *   (the system font has no arrow glyphs: the arrows and 行首 / 行尾 are drawn by IconKey)
      * Each tap is one local e-ink refresh; nothing animates.
      */
     private void buildEditPanel() {
@@ -986,28 +1111,28 @@ public class VeraImeService extends InputMethodService {
         LinearLayout r2 = row();
         selectKey = editButton(r2, "选择", 1.3f, new View.OnClickListener() { @Override public void onClick(View v) { toggleSelect(); } });
         selectKey.setSelected(selecting);
-        editButton(r2, "行首", 1f, new View.OnClickListener() { @Override public void onClick(View v) { moveLine(false); } });
-        editButton(r2, "上移", 1f, new View.OnClickListener() { @Override public void onClick(View v) { arrow(KeyEvent.KEYCODE_DPAD_UP); } });
-        editButton(r2, "行尾", 1f, new View.OnClickListener() { @Override public void onClick(View v) { moveLine(true); } });
+        editIcon(r2, IconKey.HOME, "行首", new View.OnClickListener() { @Override public void onClick(View v) { moveLine(false); } });
+        editIcon(r2, IconKey.UP, "上移", new View.OnClickListener() { @Override public void onClick(View v) { arrow(KeyEvent.KEYCODE_DPAD_UP); } });
+        editIcon(r2, IconKey.END, "行尾", new View.OnClickListener() { @Override public void onClick(View v) { moveLine(true); } });
         keyboard.addView(r2, rowParams());
 
         LinearLayout r3 = row();
         editButton(r3, "撤销", 1.3f, new View.OnClickListener() { @Override public void onClick(View v) { undo(); } });
-        editButton(r3, "左移", 1f, new View.OnClickListener() { @Override public void onClick(View v) { moveChar(-1); } });
-        editButton(r3, "下移", 1f, new View.OnClickListener() { @Override public void onClick(View v) { arrow(KeyEvent.KEYCODE_DPAD_DOWN); } });
-        editButton(r3, "右移", 1f, new View.OnClickListener() { @Override public void onClick(View v) { moveChar(1); } });
+        editIcon(r3, IconKey.LEFT, "左移", new View.OnClickListener() { @Override public void onClick(View v) { moveChar(-1); } });
+        editIcon(r3, IconKey.DOWN, "下移", new View.OnClickListener() { @Override public void onClick(View v) { arrow(KeyEvent.KEYCODE_DPAD_DOWN); } });
+        editIcon(r3, IconKey.RIGHT, "右移", new View.OnClickListener() { @Override public void onClick(View v) { moveChar(1); } });
         keyboard.addView(r3, rowParams());
 
         LinearLayout r4 = row();
         editButton(r4, "返回键盘", 2f, new View.OnClickListener() { @Override public void onClick(View v) { openEdit(false); } });
-        editButton(r4, "退格", 1.1f, new View.OnClickListener() { @Override public void onClick(View v) { backspace(); } });
-        editButton(r4, "回车", 1.2f, new View.OnClickListener() { @Override public void onClick(View v) { enter(); } });
+        r4.addView(backKey(1.1f));
+        r4.addView(enterKey(1.2f));
         keyboard.addView(r4, rowParams());
     }
 
     private void status(String s) {
         Log.i(TAG, "edit: " + s);
-        if (composing != null) composing.setText(s);
+        if (composing != null) composing.setText(Tr.t(this, s));
     }
 
     private ExtractedText extracted() {
@@ -1243,6 +1368,7 @@ public class VeraImeService extends InputMethodService {
     }
 
     private String leftPunct() {
+        if (kana) return "、";
         if (useFullWidthPunct()) return "，";
         if (uriField) return "/";
         if (emailField) return "@";
@@ -1276,13 +1402,13 @@ public class VeraImeService extends InputMethodService {
     private void updateKeyLabels() {
         if (numeric || symbols || editMode || optionsMode) return;
         boolean upper = shift || caps;
-        if (modeKey != null) modeKey.setText(chinese ? "中" : "EN");
+        if (modeKey != null) modeKey.setText(kana ? "かな" : Tr.t(this, chinese ? "中" : "EN"));
         if (commaKey != null) commaKey.setText(leftPunct());
-        if (spaceKey != null) spaceKey.setText(chinese ? "空格" : "space");
+        if (spaceKey != null) { spaceKey.setText(Tr.t(this, chinese ? "空格" : "space")); spaceKey.setTextSize(smallKeySp); }
         if (periodKey != null) periodKey.setText(rightPunct());
         if (shiftKey != null) {
-            shiftKey.setText(caps ? "CAPS" : (shift ? "SHIFT" : "Shift"));
-            shiftKey.setSelected(upper);
+            shiftKey.setContentDescription(caps ? "CAPS" : (shift ? "SHIFT" : "Shift"));
+            shiftKey.setLevel(caps ? 2 : shift ? 1 : 0);
         }
         for (TextView b : letterKeys) {
             String s = String.valueOf(b.getText());
@@ -1361,6 +1487,7 @@ public class VeraImeService extends InputMethodService {
 
     /** space: the first candidate (normally the whole sentence); nothing typed: a space */
     private void space() {
+        if (kana && composingNow()) { pick(0); return; }
         if (chinese && composingNow()) {
             if (decoder != null && hasLetters() && decoder.has(0)) pick(0);
             else finishAll();
@@ -1376,6 +1503,7 @@ public class VeraImeService extends InputMethodService {
 
     /** enter while typing pinyin: what is chosen plus the letters as typed (names, English words) */
     private void enter() {
+        if (kana && composingNow()) { pick(0); return; }
         if (chinese && composingNow()) {
             StringBuilder t = new StringBuilder();
             for (Pick p : picks) t.append(p.text);

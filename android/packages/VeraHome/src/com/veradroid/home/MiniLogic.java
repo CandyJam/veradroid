@@ -2,7 +2,7 @@ package com.veradroid.home;
 
 /**
  * 角落小状态（Wi-Fi + 电量）的纯逻辑：没有 Android 类，JVM 能直接测（tests/mini-status-test.sh）。
- * 目标：墨水屏上只在“显示的东西真的变了”时才重画——电量按 5% 一档、Wi-Fi 三态、可选的分钟。
+ * 目标：墨水屏上只在“显示的东西真的变了”时才重画——电量每变 1%（以前按 5% 一档，和 Kindle 自己显示的对不上，#275）、Wi-Fi 三态、可选的分钟。
  */
 final class MiniLogic {
     private MiniLogic() { }
@@ -11,13 +11,16 @@ final class MiniLogic {
     static final int BT_OFF = 0, BT_ON = 1, BT_CONN = 2;
     static final int TOP_RIGHT = 0, TOP_LEFT = 1, BOTTOM_RIGHT = 2, BOTTOM_LEFT = 3;
     static final String[] POS_LABELS = { "右上角", "左上角", "右下角", "左下角" };
-    static final int STEP = 5;
+    static final int STEP = 1;
+    static final String[] SIZE_LABELS = { "小", "标准", "大", "特大" };
+    static final float[] SIZE_SCALE = { 0.85f, 1f, 1.3f, 1.6f };
+    static float scale(int i) { return SIZE_SCALE[i < 0 || i >= SIZE_SCALE.length ? 1 : i]; }
 
     static int clampPos(int p) { return p < TOP_RIGHT || p > BOTTOM_LEFT ? TOP_RIGHT : p; }
     static boolean right(int pos) { return clampPos(pos) == TOP_RIGHT || clampPos(pos) == BOTTOM_RIGHT; }
     static boolean top(int pos) { return clampPos(pos) == TOP_RIGHT || clampPos(pos) == TOP_LEFT; }
 
-    /** 电量按 5% 一档往下取整（97 -> 95）；0 ~ 4 显示 0，100 显示 100；读不到（<0）返回 -1。 */
+    /** 显示的电量：按 STEP 往下取整（现在 STEP = 1，就是原数）；100 以上显示 100；读不到（<0）返回 -1。 */
     static int battStep(int pct) {
         if (pct < 0) return -1;
         if (pct >= 100) return 100;

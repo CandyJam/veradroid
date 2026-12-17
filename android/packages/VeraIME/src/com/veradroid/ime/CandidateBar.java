@@ -32,7 +32,7 @@ final class CandidateBar extends View {
 
     private final float density;
     private final Paint text = new Paint(Paint.ANTI_ALIAS_FLAG), hideText = new Paint(Paint.ANTI_ALIAS_FLAG),
-        box = new Paint(Paint.ANTI_ALIAS_FLAG), fill = new Paint(), arrow = new Paint(Paint.ANTI_ALIAS_FLAG);
+        box = new Paint(Paint.ANTI_ALIAS_FLAG), fill = new Paint(), sep = new Paint(), arrow = new Paint(Paint.ANTI_ALIAS_FLAG);
     private Source source;
     private Listener listener;
     private Runnable onHide;
@@ -55,11 +55,13 @@ final class CandidateBar extends View {
         hideText.setTextSize(16 * c.getResources().getDisplayMetrics().scaledDensity);
         hideText.setTextAlign(Paint.Align.CENTER);
         box.setStyle(Paint.Style.STROKE);
-        box.setStrokeWidth(dp(2));
+        box.setStrokeWidth(Math.max(2, Math.round(density * 1.1f)));   // 和键框一样细
+        sep.setColor(Color.BLACK);
         box.setColor(Color.BLACK);
         fill.setColor(Color.BLACK);
         arrow.setStyle(Paint.Style.STROKE);
-        arrow.setStrokeWidth(dp(3));
+        arrow.setStrokeWidth(Math.max(2, dp(2)));
+        arrow.setStrokeJoin(Paint.Join.ROUND);
         arrow.setStrokeCap(Paint.Cap.ROUND);
         setBackgroundColor(Color.WHITE);
         setSoundEffectsEnabled(false);
@@ -187,40 +189,63 @@ final class CandidateBar extends View {
         float cy = h / 2f;
         Paint.FontMetrics fm = text.getFontMetrics();
         float base = cy - (fm.ascent + fm.descent) / 2;
+        // 候选字不再一个个套框：中间用 1 像素短竖线隔开（像手机输入法的候选栏），按下时那一格反白
+        float sepH = Math.max(2, Math.round(density * 0.8f)), inset = h * 0.28f;   // 第二十二轮：1 像素在 300ppi 墨水屏上几乎看不见，至少 2 像素
         for (int k = 0; k < items.size(); k++) {
             RectF r = rects.get(k);
             boolean down = pressed == k;
             if (down) c.drawRect(r, fill);
-            c.drawRect(r, box);
+            if (k > 0) { float x = r.left - dp(2) - sepH / 2; c.drawRect(x, inset, x + sepH, h - inset, sep); }
             text.setColor(down ? Color.WHITE : Color.BLACK);
+            text.setFakeBoldText(page == 0 && k == 0);   // 首选（空格上屏的那个）加粗
             c.save();
             c.clipRect(r);
             c.drawText(items.get(k), r.centerX(), base, text);
             c.restore();
         }
         text.setColor(Color.BLACK);
+        text.setFakeBoldText(false);
         int w = getWidth();
         if (hasPrev || hasNext) {
             chevron(c, arrowW() / 2, cy, -1, hasPrev, pressed == PREV);
             chevron(c, nextRight(w) - arrowW() / 2, cy, 1, hasNext, pressed == NEXT);
         }
-        // Always-visible one-tap hide keyboard button aligned with the rightmost key column
+        // 收起键盘：画一个小键盘 + 向下的箭头，不再套框写“收起”
         RectF hr = new RectF(hideLeft(w), dp(4), hideRight(w), h - dp(4));
         boolean hdown = pressed == HIDE;
         if (hdown) c.drawRect(hr, fill);
-        c.drawRect(hr, box);
-        hideText.setColor(hdown ? Color.WHITE : Color.BLACK);
-        Paint.FontMetrics hfm = hideText.getFontMetrics();
-        float hbase = cy - (hfm.ascent + hfm.descent) / 2;
-        c.drawText("收起", hr.centerX(), hbase, hideText);
+        hideIcon(c, hr.centerX(), cy, hdown);
         drawnAt = android.os.SystemClock.uptimeMillis();
+    }
+
+    /** keyboard outline with two rows of keys, a chevron under it */
+    private void hideIcon(Canvas c, float x, float y, boolean down) {
+        float hw = dp(13), top = y - dp(11), bot = y + dp(3);
+        int col = down ? Color.WHITE : Color.BLACK;
+        arrow.setColor(col);
+        c.drawRect(x - hw, top, x + hw, bot, arrow);
+        fill.setColor(col);
+        float k = Math.max(2, dp(2.2f));
+        for (int r = 0; r < 2; r++) {
+            float ky = top + dp(3.5f) + r * dp(4.5f);
+            for (int i = 0; i < 5; i++) {
+                float kx = x - hw + dp(4) + i * (2 * hw - dp(8)) / 4f;
+                c.drawRect(kx - k / 2, ky, kx + k / 2, ky + k, fill);
+            }
+        }
+        fill.setColor(Color.BLACK);
+        float s = dp(5), cy = bot + dp(5);
+        c.drawLine(x - s, cy, x, cy + s * 0.8f, arrow);
+        c.drawLine(x, cy + s * 0.8f, x + s, cy, arrow);
+        arrow.setColor(Color.BLACK);
     }
 
     /** drawn, not a glyph: the system font has no ‹ › */
     private void chevron(Canvas c, float x, float y, int dir, boolean on, boolean down) {
+        if (!on && !down) return;   // 翻不了的方向不画箭头（以前画成浅灰）
         float s = dp(9);
         if (down) c.drawRect(new RectF(x - arrowW() / 2 + dp(2), dp(2), x + arrowW() / 2 - dp(2), getHeight() - dp(2)), fill);
-        arrow.setColor(down ? Color.WHITE : on ? Color.BLACK : Color.rgb(200, 200, 200));
+        arrow.setColor(down ? Color.WHITE : Color.BLACK);
         c.drawLine(x - dir * s / 2, y - s, x + dir * s / 2, y, arrow);
         c.drawLine(x + dir * s / 2, y, x - dir * s / 2, y + s, arrow);
     }

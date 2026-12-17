@@ -21,7 +21,7 @@ fi
 # 第一个 su 不行（要口令 / 没权限）就试下一个：以前 exec 过去，失败了后面的 su 和屏幕提示都不会有，KUAL 像是什么都没做（GitHub #15）。
 # 以 root 重进本脚本时（VD_KUAL_SU=1）只会起 veradroid.sh 然后 exit 0，所以 su 返回 0 就是起来了；重进后还不是 root 不再套 su。
 if [ "$(id -u 2>/dev/null)" != 0 ]; then
-    [ -n "${VD_KUAL_SU:-}" ] || for su in /var/local/kmc/bin/su /usr/bin/su /bin/su; do
+    [ -n "${VD_KUAL_SU:-}" ] || for su in /var/local/mkk/su /var/local/kmc/bin/su /var/local/kmc/kindlehf/bin/su /usr/bin/su /bin/su; do
         [ -x "$su" ] || continue
         echo "[$(date '+%Y-%m-%d %H:%M:%S')] KUAL: not root, retrying through $su" >> $SL 2>/dev/null
         "$su" -c "VD_KUAL_SU=1 sh /mnt/us/extensions/VeraDroid/start.sh" </dev/null >/dev/null 2>&1 && exit 0

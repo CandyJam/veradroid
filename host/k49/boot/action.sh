@@ -1,7 +1,7 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
 # 手势动作：由 veradroid-input 调用。 用法：sh action.sh <名字> [参数]
-# 名字：clear（整屏刷新）invert（反色）light + / -（前光）warmth + / -（色温）panel（下拉面板）tl tr bl br（四角长按）poke（有人在用，别让 Kindle 睡）
+# 名字：touchlock（触摸锁着时碰了屏幕：桌面提示怎么解开）clear（整屏刷新）invert（反色）light + / -（前光）warmth + / -（色温）panel（下拉面板）tl tr bl br（四角长按）poke（有人在用，别让 Kindle 睡）
 #       eb <动作>（底边分三段 G_EDGE_THIRDS：veradroid-input 已经按 G_EB_L / G_EB_M / G_EB_R / G_EB_HOLD 选好动作，"back" 它自己发键，不经过这里）
 #       hint back（veradroid-input 自己发了返回键，这里只画提示）
 # 四角长按（G_TL/G_TR/G_BL/G_BR；左下角默认 kindle，其余 none）、双指轻点（G_TWO_TAP_ACT，默认 clear）、双指长按（G_TWO_LONG_ACT，默认 invert）能绑的动作
@@ -57,7 +57,7 @@ watch_ctl() {   # watch_ctl <ctl 里的文件名>
       fi
       # 休眠/LMK 杀掉 VeraHome HostService 时自动拉起并重投递一次，避免锁屏醒来后下拉面板无响应
       case "$1" in
-          act.panel|act.home|act.switch|act.appopt|act.back)
+          act.panel|act.home|act.switch|act.appopt|act.back|act.stats)
               if [ ! -f "$W/saver_frozen" ] && [ ! -f "$W/frozen" ]; then
                   echo "[$(date +%T)] watch_ctl: $1 unacked after 2s, kicking HostService" >> $AL
                   send "hostsvc_kick $1"
@@ -89,7 +89,7 @@ exit_send() {
 run_action() {
     case "$1" in
         ''|none) ;;
-        back|home|panel|switch|appopt)
+        back|home|panel|switch|appopt|stats)
             # appopt：桌面马上打开一个页面，本身就是反馈；牌子的字库里没有“显示优化”这几个字，只在没有响应时提示
             case "$1" in back) hint back "BACK|返回" ;; home) hint home "HOME|桌面" ;; panel) hint panel "PANEL|面板" ;; switch) hint switch "SWITCH APPS|切换" ;; esac
             # 每次都写一个新文件再改名（inotify 的 MOVED_TO，桌面每次都收得到）。以前是 touch：文件已经在的话（开机时桌面还没开始听、
@@ -169,6 +169,8 @@ case "$1" in
     hint)   case "$2" in back) POS=b; hint back "BACK|返回" ;; esac ;;   # 底边上滑 / 双指左右滑：返回键已经由 veradroid-input 发出
     auto-rotate-0|auto-rotate-90|auto-rotate-180|auto-rotate-270)
             send "rotate ${1#auto-rotate-}" ;;
+    # 触摸锁着时碰了屏幕（veradroid-input 最多 8 秒发一次）：让桌面弹一行字说怎么解开（牌子的字库里没有“锁”这些字）
+    touchlock) : > $X/ctl/.act.touchlock.$$ && mv -f $X/ctl/.act.touchlock.$$ $X/ctl/act.touchlock ;;
     poke)   [ -f "$X/ctl/sleep" ] || [ -f "$W/saver_frozen" ] && exit 0
             touch $W/lastinput 2>/dev/null   # 最近一次触摸（后台预编译据此判断“有人在用”，compile.sh）
             lipc-set-prop -i com.lab126.powerd touchScreenSaverTimeout 1 2>/dev/null ;;

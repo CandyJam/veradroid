@@ -1,0 +1,83 @@
+{
+  "name": "veradroid-pc-manager",
+  "productName": "VeraDroid 电脑助手",
+  "version": "0.3.5",
+  "description": "VeraDroid 电脑管理工具：插线识别 Kindle、一键安装、传书、体检、备份恢复、屏保、字体、词典、书库整理、笔记导出、网页管理、收集日志",
+  "main": "src/main.js",
+  "author": "ajie",
+  "license": "UNLICENSED",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "test": "node test/run-tests.js",
+    "build:vdmtp": "sh native/build-vdmtp-mac.sh",
+    "dist:mac": "electron-builder --mac --arm64 --x64",
+    "dist:win": "electron-builder --win --x64",
+    "dist": "electron-builder --mac --arm64 --x64 && electron-builder --win --x64"
+  },
+  "dependencies": {
+    "adm-zip": "^0.5.16",
+    "iconv-lite": "^0.6.3",
+    "seek-bzip": "^2.0.0"
+  },
+  "devDependencies": {
+    "electron": "^33.2.0",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "jp.wenjin.veradroid.pcmanager",
+    "productName": "VeraDroid 电脑助手",
+    "artifactName": "VeraDroid-PC-${version}-${os}-${arch}.${ext}",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "src/**/*",
+      "package.json",
+      "!src/core/mtp-win.ps1"
+    ],
+    "mac": {
+      "target": [
+        "dmg",
+        "zip"
+      ],
+      "category": "public.app-category.utilities",
+      "identity": null,
+      "extraResources": [
+        {
+          "from": "vendor/mac",
+          "to": "bin",
+          "filter": [
+            "vdmtp",
+            "*.txt"
+          ]
+        }
+      ],
+      "hardenedRuntime": false,
+      "gatekeeperAssess": false
+    },
+    "win": {
+      "target": [
+        "nsis",
+        "portable"
+      ],
+      "extraResources": [
+        {
+          "from": "src/core/mtp-win.ps1",
+          "to": "bin/mtp-win.ps1"
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "language": "2052",
+      "shortcutName": "VeraDroid 电脑助手"
+    },
+    "portable": {
+      "artifactName": "VeraDroid-PC-${version}-win-portable.${ext}"
+    },
+    "afterPack": "scripts/after-pack.js"
+  }
+}

@@ -30,13 +30,23 @@ class LevelBar extends View {
     @Override protected void onDraw(Canvas c) {
         int w = getWidth(), h = getHeight();
         int v = shown >= 0 ? shown : value;
-        paint.setStyle(Paint.Style.STROKE);
-        paint.setStrokeWidth(3);
+        // 第十二轮：和方块风格的亮度条一个样子——细的圆头胶囊轨道（整条高度的一半不到），已到的部分涂黑；
+        // 触摸区仍是整个控件的高度。以前是一个粗黑框方块条，在面板里最显眼、最笨重。
+        float sw = Math.max(2f, getResources().getDisplayMetrics().density * 1.1f);
+        float th = Math.max(sw * 4, Math.min(h * 0.42f, getResources().getDisplayMetrics().density * 9));
+        float top = (h - th) / 2f, r = th / 2f;
+        paint.setAntiAlias(true);
         paint.setColor(Color.BLACK);
-        c.drawRect(2, 2, w - 2, h - 2, paint);
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeWidth(sw);
+        android.graphics.RectF rf = new android.graphics.RectF(sw / 2f, top + sw / 2f, w - sw / 2f, top + th - sw / 2f);
+        c.drawRoundRect(rf, r, r, paint);
         paint.setStyle(Paint.Style.FILL);
-        int fill = (int) ((w - 8L) * v / max);
-        c.drawRect(4, 4, 4 + fill, h - 4, paint);
+        float fill = (w - sw) * Math.max(0, Math.min(max, v)) / (float) Math.max(1, max);
+        if (fill > 0) {
+            rf.set(sw / 2f, top + sw / 2f, sw / 2f + Math.max(th - sw, fill), top + th - sw / 2f);
+            c.drawRoundRect(rf, r, r, paint);
+        }
     }
 
     @Override public boolean onTouchEvent(MotionEvent e) {

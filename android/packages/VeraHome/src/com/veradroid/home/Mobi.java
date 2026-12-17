@@ -160,7 +160,12 @@ final class Mobi {
     }
 
     private static int textLimitBytes() {
-        return isLowMemHeap() ? LOWMEM_TEXT_BYTES : MAX_TEXT_BYTES;
+        if (!isLowMemHeap()) return MAX_TEXT_BYTES;
+        // 低内存机型（PW3 等 128 MB 堆）以前一律 8 MB，30 MB 的 mobi 正文读不全（#274）。按当时真正空着的堆放宽：
+        // 正文缓冲 + 拆出来的字符串 + 分页大约是正文字节数的 4~5 倍，所以最多用空闲的五分之一，下限 8 MB，上限 20 MB
+        Runtime rt = Runtime.getRuntime();
+        long free = rt.maxMemory() - (rt.totalMemory() - rt.freeMemory());
+        return (int) Math.max(LOWMEM_TEXT_BYTES, Math.min(MAX_TEXT_BYTES, free / 5));
     }
 
     /** 直接暴露内部缓冲，避免 toByteArray() 在大书上额外复制一份 20 MB 数组导致低内存 OOM。 */
@@ -283,7 +288,9 @@ final class Mobi {
         int nl = c.text.lastIndexOf('\n', cut);
         if (nl > cut / 2) cut = nl;
         if (cut > 0 && cut < c.text.length() && Character.isLowSurrogate(c.text.charAt(cut))) cut--;
+        String was = c.text;
         c.text = c.text.substring(0, cut);
+        Epub.inlineRetext(was, c.text);
         int len = c.text.length();
         if (!c.links.isEmpty()) {
             List<Epub.Link> kept = new ArrayList<Epub.Link>();

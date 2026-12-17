@@ -37,6 +37,7 @@ final class AppProf {
         if (host()) {
             HostService.launchedPkg = pkg;
             launching(pkg);
+            CommunityProf.maybeApply(c, pkg);   // 没有用户设置：问一下同机型用户最常用的那套
         } else {
             String spec = Store.prefs(c, "home").getString("appdisp_" + pkg, "");
             if (spec != null && spec.length() > 0) HostLink.cmd("appdisp " + pkg + "|" + spec);
@@ -203,12 +204,16 @@ final class AppProf {
         if (m.containsKey("KFB_LIGHTF")) l.add("浅色过滤");
         if (m.containsKey("KFB_DARKEN")) l.add("深色加深");
         if (m.containsKey("KFB_ANIM_MODE")) l.add("0".equals(m.get("KFB_ANIM_MODE")) ? "无翻页动画" : "翻页动画");
+        String tg = m.get("TOPGAP");
+        if (tg != null && !"0".equals(tg)) l.add("顶部留白");
         if (l.isEmpty()) return "跟随全局";
         StringBuilder b = new StringBuilder();
         for (String x : l) { if (b.length() > 0) b.append(" · "); b.append(x); }
         return b.toString();
     }
 
+    /** 自带阅读器报给宿主的“包名”（宿主按普通应用处理：全局翻页动画、翻页计数、可单独设参数），见 HostService.writeForeground。 */
+    static final String READER = "com.veradroid.home.reader";
     static void fg(String pkg) { HostLink.cmd("fg " + pkg); }
 
     /** 桌面自己要打开一个应用（点图标 / 切换应用 / 宿主的 ctl/app）：先换好显示参数，再让显示桥挡住纯色的启动窗口。 */

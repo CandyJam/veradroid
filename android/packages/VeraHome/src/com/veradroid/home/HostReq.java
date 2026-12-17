@@ -32,7 +32,7 @@ final class HostReq {
      * 所有要写文件的请求都会失败。提示用户重启 VeraDroid（宿主开机前会把目录交还给正确的 uid），不要说成“系统服务未响应”。
      */
     static volatile boolean dirBroken;
-    static final String BROKEN_MSG = "VeraHome 的数据目录不可用，请求发不出去。在 设置 → 设备与更新 里重启系统（或回到 Kindle 再进来），开机时会自动修复。";
+    static final String BROKEN_MSG = "VeraHome 的数据目录不可用，请求发不出去。在 设置 › 设备与更新 里重启系统（或回到 Kindle 再进来），开机时会自动修复。";
 
     /** Runs one request; returns the raw answer, or null on timeout. Line 1 = "verb [arg]", line 2 = optional data. */
     static byte[] run(Context c, String verb, String arg, String data, long timeoutMs) {

@@ -232,7 +232,7 @@ public class FontStoreActivity extends Activity {
     private void load() {
         if (tab == 1) { loadLocal(); return; }
         final int myBatch = batch; final String q = query;
-        status.setText(jobMsg != null ? jobMsg : "正在同步…");
+        status.setText(L.t(jobMsg != null ? jobMsg : "正在同步…"));
         list.removeAllViews();
         new Thread(new Runnable() { @Override public void run() {
             String err = null;
@@ -343,7 +343,7 @@ public class FontStoreActivity extends Activity {
             int activeJob = JOB_ID.get();
             String label = it.local != null ? "使用" : (it.id > 0 && it.id == activeJob ? "下载中" : "下载");
             View.OnClickListener act = new View.OnClickListener() { @Override public void onClick(View v) { if (it.local != null) detail(it); else download(it); } };
-            View btn = Blocks.on(this) ? Blocks.button(this, label, it.local == null, act) : Ui.button(this, label, 15, it.local == null, act);
+            View btn = Blocks.on(this) ? Blocks.button(this, label, false, act) : Ui.button(this, label, 15, false, act);   // 第二十八轮：“下载”不再黑底（一屏七个实心按钮），和软件商店一样空心
             if (btn instanceof TextView) { ((TextView) btn).setSingleLine(true); ((TextView) btn).setGravity(Gravity.CENTER); }
             card.addView(btn, new LinearLayout.LayoutParams(btnW, ViewGroup.LayoutParams.WRAP_CONTENT));
             list.addView(card);
@@ -364,7 +364,7 @@ public class FontStoreActivity extends Activity {
     }
 
     private void showError(String e) {
-        status.setText("同步失败");
+        status.setText(L.t("同步失败"));
         list.removeAllViews();
         TextView t = Ui.text(this, e, 16, false);
         t.setPadding(0, dp(12), 0, dp(12));
@@ -379,7 +379,7 @@ public class FontStoreActivity extends Activity {
     private void detail(final Item it) {
         if (it.local == null && it.preview.length() > 0) {
             // 没下载的：先把服务器画好的预览图取来（几十 KB），再开对话框——对话框只画一次
-            status.setText("正在取预览…");
+            status.setText(L.t("正在取预览…"));
             final int maxDim = Math.max(1024, Math.min(1200, getResources().getDisplayMetrics().widthPixels));
             new Thread(new Runnable() { @Override public void run() {
                 final android.graphics.Bitmap bm = StoreNet.image(it.preview, "font-" + (it.sha.length() >= 16 ? it.sha.substring(0, 16) : String.valueOf(it.id)), maxDim);
@@ -398,7 +398,7 @@ public class FontStoreActivity extends Activity {
             Typeface tf = null;
             try { tf = Typeface.createFromFile(it.local); } catch (Throwable ignored) { }
             TextView s = new TextView(this);
-            s.setText(tf == null ? "这个字体文件打不开（可能损坏了）。" : SAMPLE);
+            s.setText(L.t(tf == null ? "这个字体文件打不开（可能损坏了）。" : SAMPLE));
             s.setTextSize(22); s.setTextColor(Color.BLACK); s.setLineSpacing(0, 1.25f);
             if (tf != null) s.setTypeface(tf);
             s.setPadding(dp(10), dp(10), dp(10), dp(10));

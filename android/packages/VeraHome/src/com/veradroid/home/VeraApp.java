@@ -17,6 +17,7 @@ public class VeraApp extends Application {
     @Override public void onCreate() {
         super.onCreate();
         HostLink.init(this);
+        L.init(this);   // 界面语言（docs/i18n.md）：中文模式不加载词条
         registerActivityLifecycleCallbacks(new ActivityLifecycleCallbacks() {
             @Override public void onActivityCreated(Activity a, Bundle b) { clearTopShadow(a); }
             @Override public void onActivityStarted(Activity a) { clearTopShadow(a); }

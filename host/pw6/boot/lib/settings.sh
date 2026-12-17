@@ -109,6 +109,12 @@ settings_defaults() {
     G_TWO_SLIDE=1          # 双指上下滑：亮度 / 色温
     G_EDGE_SENS=2          # 边缘滑动灵敏度：0 低（条窄、要滑得长）1 标准 2 高（条宽、滑一点就算）
     G_BACK_EXCLUDE=com.tencent.weread.eink,com.tencent.weread   # 这些 App 在前台时不做底边上滑手势（逗号分隔；none = 不排除）。微信读书上滑 = 阅读工具栏
+    G_SCROLL_APPS=com.tencent.mm,com.zhihu.android,com.xingin.xhs,mark.via,com.android.chrome,com.ss.android.article.news   # 这些 App 在前台时翻页键 / 双击机身 = 整页滚动（慢速上划约 3/4 屏、不带惯性，veradroid-input page_scroll），不发音量键；none = 都不滚
+    G_PEN=0                # 笔当手指（KS / KS3 / KSC 等带电磁笔的机型，R7）：1 = 笔尖点、划当成手指送给安卓，微信读书这类不认手写笔的应用也能用笔；
+                           # 0 = 原样（安卓拿到原始的笔、显示桥画极速墨迹）。veradroid-input 的 G_PEN，下一笔就生效
+    G_PEN_BTN=back         # 笔当手指时笔的侧键：back 返回 | pagedown 下一页 | pageup 上一页 | voldown | volup | none
+    G_PEN_RAW_APPS=none    # 笔当手指时这些应用在前台照样拿原始的笔（压感、极速墨迹，画画 / 笔记应用；逗号分隔包名）
+    G_PEN_XFORM=none       # 笔的坐标和屏幕不一致时校准：swap / flipx / flipy 任意组合（逗号分隔），none = 不转。input.log 里有每一笔的原始和换算坐标
     UPDATE_BACKUP=light    # 更新前备份（安装器读，backup.sh）：light 只备份设置和阅读进度（默认，避免反复拷贝数百 MB 书库占满空间）| full 含书 | off 不备份。
                            # 只能经管理请求 updatebackup 改（不在下面 settings_apply 的键里：别的应用不能悄悄把备份关掉）
     UPDATE_CHANNEL=stable  # 更新通道：stable 正式版（默认）| beta 测试版（只能经管理请求 updatechannel 改）
@@ -126,6 +132,7 @@ settings_defaults() {
     KFB_PTKEYS=0           # 1 = 把 Kindle 的 kindle-input-pt 绑进 Android（旧做法；Android 会把它当成外接手写笔，每次触摸慢 72 ms，见 container.sh touch_setup）
     SAVER_EXIT_H=0         # 锁屏（屏保）超过这么多小时，醒来时直接退出 Android 回到 Kindle（默认 0 = 不退出；2026-11-26 起，8 小时的默认会让看门狗跟着被停、电量不刷新）（lib/sleep.sh saver_exit_check）
     KFB_SAVER_TRANS=0      # 透明息屏：1 = 自定义透明 PNG 息屏时不清屏，直接叠加在当前阅读画面上；0 = 先清白底再画（默认）
+    LIVE_COVER=1           # Kindle 书库里 VeraDroid 入口显示正在读的书的封面（framework.sh livecover_make）：1 开，0 关（换回原图标）
     USB_ASK=1              # Android 在前台时插上 USB 线：1 = 问要不要切到 USB 传输（回到 Kindle），0 = 不问（usb.sh）
     WIFI_PS=auto           # Wi-Fi 省电：auto（平时省电，传书 / 大量下载时临时关）| on（一直省电）| off（Android 运行时关）
     APP_COMPILE=auto       # 应用预编译（compile.sh）：auto | speed | off
@@ -263,12 +270,14 @@ settings_load() {
         lowmem && RETURN_MODE=off
     fi
     # Kindle framework stopped: freezing Android and restarting the framework next to it would put both back in memory.
-    [ "$(kindle_ui_mode)" = stop ] && RETURN_MODE=off
+    # 群里：选了“后台挂起”还是完全退出。被下面强制成 off 时记下原因发布出去（RETURN_MODE_WHY），桌面在这个选项下面写出来
+    RETURN_MODE_WHY=
+    [ "$(kindle_ui_mode)" = stop ] && { [ "$RETURN_MODE" = off ] || RETURN_MODE_WHY=kindleui; RETURN_MODE=off; }
     # 没有命名空间的内核（固件 5.17 的 KT6 等，chroot 模式）：容器的四十多个挂载（/proc、/sys、/dev、系统盘……）直接落在 Kindle 自己的
     # 挂载表里、就在用户存储下面，而且这种模式下 freezer 组里其实没有 Android 的进程（container_start 没有把它们放进去），
     # “冻结返回”等于 Android 原样在 Kindle 界面后面接着跑。用户报告（KT6 5.17）退出后 USB 连电脑不正常、要重启才好。
     # 这种机型上返回 Kindle 一律完全退出：回到 Kindle 以后用户存储上不留任何 VeraDroid 的挂载、进程和 loop 设备（代价是再进来要重新开机）。
-    if { { type hostns >/dev/null 2>&1 && hostns; } || [ -e "$VD/test-hostns" ] || [ ! -e /proc/self/ns/pid ] || [ ! -e /proc/self/ns/net ] || [ ! -c /dev/net/tun ]; } && [ "$RETURN_MODE" != off ]; then RETURN_MODE=off; RETURN_MODE_FORCED=hostns; fi
+    if { { type hostns >/dev/null 2>&1 && hostns; } || [ -e "$VD/test-hostns" ] || [ ! -e /proc/self/ns/pid ] || [ ! -e /proc/self/ns/net ] || [ ! -c /dev/net/tun ]; } && [ "$RETURN_MODE" != off ]; then RETURN_MODE=off; RETURN_MODE_FORCED=hostns; RETURN_MODE_WHY=hostns; fi
 }
 
 # 流畅度档位（KFB_SMOOTH，全局与应用统一 4 档，参考文石刷新规则；0 = 自定义）：
@@ -294,7 +303,7 @@ epd_send_smooth() { epd_send PACE ${KFB_PACE:-0}; epd_send CLEAN ${KFB_CLEAN:-0}
 settings_publish() {
     if type _vd_uniq >/dev/null 2>&1; then _vd_uniq sp_u; else sp_u="$$"; fi
     sp_t="$X/settings.tmp.$sp_u"
-    { for k in KFB_CONTRAST KFB_DITHER KFB_FLASH KFB_INVERT KFB_LIGHTF KFB_DARKEN KFB_COLOR KFB_STYLUS_INK KFB_MODE KFB_SETTLE KFB_HOLD KFB_SMOOTH KFB_PACE KFB_CLEAN KFB_REAGL_MIN KFB_SETTLE2 KFB_SCROLLDU KFB_IMG KFB_SCROLLDELAY KFB_SCROLLSTYLE KFB_GCN KFB_NEWWIN KFB_MONO KFB_MAXDEFER KFB_FLIPINPUT KFB_SCROLLWFM KFB_ANIM_MODE KFB_ANIM_DIR KFB_ANIM_STEPS KFB_ANIM_MIN KFB_SWIPE KFB_PWRDOWN KFB_HWC KFB_HZ KFB_DIM KFB_GESTURES KFB_ROTATE KFB_AUTO_ROTATE PAGE_KEYS_MAP PAGE_KEYS_SWAP RETURN_MODE LOWMEM KSM KINDLE_UI DNS_MODE G_TL G_TR G_BL G_BR G_EDGE_BACK G_EDGE_PANEL G_TWO_TAP G_TWO_LONG G_TWO_BACK G_TWO_SLIDE G_EDGE_SENS G_BACK_EXCLUDE G_EDGE_THIRDS G_EB_L G_EB_M G_EB_R G_EB_HOLD G_EB_HOLD_MS G_TWO_TAP_ACT G_TWO_LONG_ACT G_TAP G_TAP_KEY WIFI_PS NET_OFFLINE_SYNC APP_COMPILE STORAGE_AUTO TIME_12_24 TZ_OVERRIDE BG_FREEZE SAVER_EXIT_H KFB_SAVER_TRANS GESTURE_HINT BOOST_MS BOOST_KHZ SCROLL_PX PASS_PX IDLE_FREEZE IDLE_WAKE IDLE_FREEZE_EXCLUDE USB_ASK UPDATE_BACKUP UPDATE_CHANNEL WEBVIEW; do eval "echo $k=\${GLOB_$k:-\$$k}"; done; echo "PAGE_KEYS_HW=$([ -n "$PAGE_KEYS" ] && echo 1 || echo 0)"; echo "ACCEL_HW=$(if [ "${ACCEL_HW:-0}" = 1 ] || [ "${HAS_ACCEL:-0}" = 1 ] || [ -n "$(type input_find_accel >/dev/null 2>&1 && input_find_accel)" ]; then echo 1; else echo 0; fi)"; echo "STYLUS_HW=$(if [ -n "${KFB_STYLUS:-}" ] && [ -c "$KFB_STYLUS" ]; then echo 1; else echo 0; fi)"; } > "$sp_t" \
+    { for k in KFB_CONTRAST KFB_DITHER KFB_FLASH KFB_INVERT KFB_LIGHTF KFB_DARKEN KFB_COLOR KFB_STYLUS_INK KFB_MODE KFB_SETTLE KFB_HOLD KFB_SMOOTH KFB_PACE KFB_CLEAN KFB_REAGL_MIN KFB_SETTLE2 KFB_SCROLLDU KFB_IMG KFB_SCROLLDELAY KFB_SCROLLSTYLE KFB_GCN KFB_NEWWIN KFB_MONO KFB_MAXDEFER KFB_FLIPINPUT KFB_SCROLLWFM KFB_ANIM_MODE KFB_ANIM_DIR KFB_ANIM_STEPS KFB_ANIM_MIN KFB_SWIPE KFB_PWRDOWN KFB_HWC KFB_HZ KFB_DIM KFB_GESTURES KFB_ROTATE KFB_AUTO_ROTATE PAGE_KEYS_MAP PAGE_KEYS_SWAP RETURN_MODE LOWMEM KSM KINDLE_UI DNS_MODE G_TL G_TR G_BL G_BR G_EDGE_BACK G_EDGE_PANEL G_TWO_TAP G_TWO_LONG G_TWO_BACK G_TWO_SLIDE G_EDGE_SENS G_BACK_EXCLUDE G_SCROLL_APPS G_EDGE_THIRDS G_EB_L G_EB_M G_EB_R G_EB_HOLD G_EB_HOLD_MS G_TWO_TAP_ACT G_TWO_LONG_ACT G_TAP G_TAP_KEY G_PEN G_PEN_BTN G_PEN_RAW_APPS G_PEN_XFORM WIFI_PS NET_OFFLINE_SYNC APP_COMPILE STORAGE_AUTO TIME_12_24 TZ_OVERRIDE BG_FREEZE SAVER_EXIT_H KFB_SAVER_TRANS GESTURE_HINT BOOST_MS BOOST_KHZ SCROLL_PX PASS_PX IDLE_FREEZE IDLE_WAKE IDLE_FREEZE_EXCLUDE USB_ASK LIVE_COVER UPDATE_BACKUP UPDATE_CHANNEL WEBVIEW; do eval "echo $k=\${GLOB_$k:-\$$k}"; done; echo "RETURN_MODE_WHY=${RETURN_MODE_WHY:-}"; echo "PAGE_KEYS_HW=$([ -n "$PAGE_KEYS" ] && echo 1 || echo 0)"; echo "ACCEL_HW=$(if [ "${ACCEL_HW:-0}" = 1 ] || [ "${HAS_ACCEL:-0}" = 1 ] || [ -n "$(type input_find_accel >/dev/null 2>&1 && input_find_accel)" ]; then echo 1; else echo 0; fi)"; echo "STYLUS_HW=$(if [ -n "${KFB_STYLUS:-}" ] && [ -c "$KFB_STYLUS" ]; then echo 1; else echo 0; fi)"; } > "$sp_t" \
         && printf 'SYSTEM_FONT=%s\nSYSTEM_FONT_LIVE=%s\n' "$SYSTEM_FONT" "$(cat $W/sysfont/android 2>/dev/null)" >> "$sp_t" \
         && printf 'WEBVIEW_ALT_OK=%s\nWEBVIEW_HAVE=%s\nWEBVIEW_LIVE=%s\n' "$(lowmem_ram && echo 0 || echo 1)" "$(type webview_ok >/dev/null 2>&1 && webview_ok && echo 1 || echo 0)" "$(cat $W/webview.mode 2>/dev/null)" >> "$sp_t" \
         && mv -f "$sp_t" $X/settings \
@@ -312,7 +321,7 @@ settings_apply() {
     if [ -s "$sfile" ]; then
         sa_raw=" $(tr '\n' ' ' < "$sfile") "
         : > "$sfile.upd"
-        for k in KFB_CONTRAST KFB_DITHER KFB_FLASH KFB_INVERT KFB_LIGHTF KFB_DARKEN KFB_COLOR KFB_STYLUS_INK KFB_MODE KFB_SETTLE KFB_HOLD KFB_SMOOTH KFB_PACE KFB_CLEAN KFB_REAGL_MIN KFB_SETTLE2 KFB_SCROLLDU KFB_IMG KFB_SCROLLDELAY KFB_SCROLLSTYLE KFB_GCN KFB_NEWWIN KFB_MONO KFB_MAXDEFER KFB_FLIPINPUT KFB_SCROLLWFM KFB_ANIM_MODE KFB_ANIM_DIR KFB_ANIM_STEPS KFB_ANIM_MIN KFB_SWIPE KFB_PWRDOWN KFB_HWC KFB_HZ KFB_DIM KFB_GESTURES KFB_ROTATE KFB_AUTO_ROTATE PAGE_KEYS_MAP PAGE_KEYS_SWAP RETURN_MODE LOWMEM KSM KINDLE_UI DNS_MODE G_TL G_TR G_BL G_BR G_EDGE_BACK G_EDGE_PANEL G_TWO_TAP G_TWO_LONG G_TWO_BACK G_TWO_SLIDE G_EDGE_SENS G_BACK_EXCLUDE G_EDGE_THIRDS G_EB_L G_EB_M G_EB_R G_EB_HOLD G_EB_HOLD_MS G_TWO_TAP_ACT G_TWO_LONG_ACT G_TAP G_TAP_KEY WIFI_PS NET_OFFLINE_SYNC APP_COMPILE STORAGE_AUTO TIME_12_24 TZ_OVERRIDE BG_FREEZE SAVER_EXIT_H KFB_SAVER_TRANS GESTURE_HINT BOOST_MS BOOST_KHZ SCROLL_PX PASS_PX IDLE_FREEZE IDLE_WAKE IDLE_FREEZE_EXCLUDE USB_ASK WEBVIEW; do
+        for k in KFB_CONTRAST KFB_DITHER KFB_FLASH KFB_INVERT KFB_LIGHTF KFB_DARKEN KFB_COLOR KFB_STYLUS_INK KFB_MODE KFB_SETTLE KFB_HOLD KFB_SMOOTH KFB_PACE KFB_CLEAN KFB_REAGL_MIN KFB_SETTLE2 KFB_SCROLLDU KFB_IMG KFB_SCROLLDELAY KFB_SCROLLSTYLE KFB_GCN KFB_NEWWIN KFB_MONO KFB_MAXDEFER KFB_FLIPINPUT KFB_SCROLLWFM KFB_ANIM_MODE KFB_ANIM_DIR KFB_ANIM_STEPS KFB_ANIM_MIN KFB_SWIPE KFB_PWRDOWN KFB_HWC KFB_HZ KFB_DIM KFB_GESTURES KFB_ROTATE KFB_AUTO_ROTATE PAGE_KEYS_MAP PAGE_KEYS_SWAP RETURN_MODE LOWMEM KSM KINDLE_UI DNS_MODE G_TL G_TR G_BL G_BR G_EDGE_BACK G_EDGE_PANEL G_TWO_TAP G_TWO_LONG G_TWO_BACK G_TWO_SLIDE G_EDGE_SENS G_BACK_EXCLUDE G_SCROLL_APPS G_EDGE_THIRDS G_EB_L G_EB_M G_EB_R G_EB_HOLD G_EB_HOLD_MS G_TWO_TAP_ACT G_TWO_LONG_ACT G_TAP G_TAP_KEY G_PEN G_PEN_BTN G_PEN_RAW_APPS G_PEN_XFORM WIFI_PS NET_OFFLINE_SYNC APP_COMPILE STORAGE_AUTO TIME_12_24 TZ_OVERRIDE BG_FREEZE SAVER_EXIT_H KFB_SAVER_TRANS GESTURE_HINT BOOST_MS BOOST_KHZ SCROLL_PX PASS_PX IDLE_FREEZE IDLE_WAKE IDLE_FREEZE_EXCLUDE USB_ASK LIVE_COVER WEBVIEW VD_LANG; do
             case "$sa_raw" in *" $k="*) ;; *) continue ;; esac
             v=$(sed -n "s/^$k=//p" "$sfile" | tail -1)
             [ -n "$v" ] || continue
@@ -320,6 +329,7 @@ settings_apply() {
             case "$k=$v" in
                 PAGE_KEYS_MAP=volume|PAGE_KEYS_MAP=page|PAGE_KEYS_MAP=dpad|PAGE_KEYS_MAP=default) ;; PAGE_KEYS_MAP=*) continue ;;
                 PAGE_KEYS_SWAP=0|PAGE_KEYS_SWAP=1|PAGE_KEYS_SWAP=default) ;; PAGE_KEYS_SWAP=*) continue ;;
+                VD_LANG=zh|VD_LANG=en|VD_LANG=ja|VD_LANG=default) ;; VD_LANG=*) continue ;;
                 LOWMEM=auto|LOWMEM=on|LOWMEM=off|LOWMEM=default) ;; LOWMEM=*) continue ;;
                 KSM=0|KSM=1|KSM=on|KSM=off|KSM=auto|KSM=default) ;; KSM=*) continue ;;
                 KINDLE_UI=auto|KINDLE_UI=keep|KINDLE_UI=freeze|KINDLE_UI=stop|KINDLE_UI=default) ;; KINDLE_UI=*) continue ;;
@@ -448,12 +458,13 @@ dns_apply() {
         google)         d1=8.8.8.8; d2=8.8.4.4 ;;
         *)              d1=10.168.77.3; d2= ;;
     esac
-    # hostnet（chroot，共用 Kindle 网络）没有 slirp，10.168.77.3 不存在：auto 时用写给系统的那份 DNS（ANDROID_DNS + Kindle 的）
+    # hostnet（chroot，共用 Kindle 网络）没有 slirp，10.168.77.3 不存在：auto 时用写给系统的那份 DNS（Kindle 的在前 + ANDROID_DNS）
     case "$DNS_MODE" in
         aliyun|ali|tencent|dnspod|google) ;;
         *)
             if [ -s $X/hostnet ]; then
-                d1=$(sed -n "s/^dns=//p" $X/hostnet | sed -n 1p); d2=$(sed -n "s/^dns=//p" $X/hostnet | sed -n 2p)
+                # 最多给四个（netd 的上限）：只给前两个时 Kindle 自己的 DNS 会被挤掉（#245）
+                d1=$(sed -n "s/^dns=//p" $X/hostnet | sed -n 1p); d2=$(sed -n "s/^dns=//p" $X/hostnet | sed -n '2,4p' | tr '\n' ' ')
                 [ -n "$d1" ] || return 0
             fi ;;
     esac
@@ -507,8 +518,11 @@ gestures_write() {
     if type _vd_uniq >/dev/null 2>&1; then _vd_uniq gw_u; else gw_u="$$"; fi
     gw_t="$W/gestures.tmp.$gw_u"
     { echo "G_EDGE_BACK=$eb"; echo "G_EDGE_PANEL=${G_EDGE_PANEL:-1}"; echo "G_TWO_TAP=${G_TWO_TAP:-1}"; echo "G_TWO_LONG=${G_TWO_LONG:-1}"
-      echo "G_TWO_BACK=${G_TWO_BACK:-1}"; echo "G_TWO_SLIDE=${G_TWO_SLIDE:-1}"; echo "G_EDGE_SENS=${G_EDGE_SENS:-2}"; echo "G_BACK_EXCLUDE=${G_BACK_EXCLUDE:-none}"
+      echo "G_TWO_BACK=${G_TWO_BACK:-1}"; echo "G_TWO_SLIDE=${G_TWO_SLIDE:-1}"; echo "G_EDGE_SENS=${G_EDGE_SENS:-2}"; echo "G_BACK_EXCLUDE=${G_BACK_EXCLUDE:-none}"; echo "G_SCROLL_APPS=${G_SCROLL_APPS:-none}"
+      _gw_tap=$(awk '$3 ~ /(^|;)PKTAP=1(;|$)/ && $1 ~ /^[A-Za-z0-9._]+$/ { printf "%s%s", n++ ? "," : "", $1 }' $X/appprof 2>/dev/null)
+      echo "G_TAP_APPS=${_gw_tap:-none}"   # “应用优化”里开了“翻页键改成点屏幕两侧”的应用（appprof.sh 的 PKTAP）
       echo "G_TAP=${G_TAP:-1}"; echo "G_TAP_KEY=${G_TAP_KEY:-voldown}"
+      echo "G_PEN=${G_PEN:-0}"; echo "G_PEN_BTN=${G_PEN_BTN:-back}"; echo "G_PEN_RAW_APPS=${G_PEN_RAW_APPS:-none}"; echo "G_PEN_XFORM=${G_PEN_XFORM:-none}"   # 笔当手指（veradroid-input --pen）
       echo "G_EDGE_THIRDS=${G_EDGE_THIRDS:-1}"; echo "G_EB_L=${G_EB_L:-appopt}"; echo "G_EB_M=${G_EB_M:-home}"; echo "G_EB_R=${G_EB_R:-back}"
       echo "G_EB_HOLD=${G_EB_HOLD:-switch}"; echo "G_EB_HOLD_MS=${G_EB_HOLD_MS:-500}"
       echo "BOOST_MS=${BOOST_MS:-150}"; echo "BOOST_KHZ=$(_gw_boost_khz)"; echo "SCROLL_PX=${SCROLL_PX:-20}"; echo "PASS_PX=${PASS_PX:-12}"

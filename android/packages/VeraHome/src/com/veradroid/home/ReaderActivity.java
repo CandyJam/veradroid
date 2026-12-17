@@ -6,6 +6,8 @@ import android.app.Dialog;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.Paint;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.pdf.PdfRenderer;
@@ -21,6 +23,7 @@ import android.view.WindowManager;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import com.veradroid.home.Epub.Chapter;
 import com.veradroid.home.Epub.Link;
@@ -47,6 +50,9 @@ public class ReaderActivity extends Activity {
     private String path, ext;
     private TextView title, pageInfo;
     private JustifiedText content;
+    /** 正文里行内图（公式、分数，#288）的尺寸和位图缓存 */
+    private InlineImage.Store inlStore;
+    private boolean inlAcquired;
     private ImageView pdfView;
     private LinearLayout textBox;
     private TextView footLeft;
@@ -75,12 +81,16 @@ public class ReaderActivity extends Activity {
     /** 点按翻页：0 左边四分之一上一页（Kindle）、1 全屏下一页、2 三栏（左上一页 / 中间菜单 / 右下一页） */
     static final String[] TAP_L = { "左边上一页", "全屏下一页", "三栏" };
     private boolean minimal;
+    /** 竖排（VText）、简繁转换（Zh.OFF / TO_TRAD / TO_SIMP），群反馈 12-11 */
+    private boolean vertical; private int zhMode;
     private int fontWeight; // 0=标准, 1=偏粗, 2=加粗
     private int provSavedPage = -1, provSavedTotal = 0;
     /** 方块风格（主页设置里选的界面风格）：点屏幕中间出上下两条工具栏，下面六个按钮各开一张设置单。 */
     private boolean blk;
     private View blkTop, blkBottom, openCard, footView;
     private LinearLayout sheetBox;
+    private LinearLayout sheetFixed;   // 设置单顶上不跟着滚的部分（排版：标题 + 三档，#301）
+    private ScrollView sheetScrollV;
     private TextView blkTitle, blkClock;
     private View[] toolMarks;
     private View[] toolCells;
@@ -111,7 +121,7 @@ public class ReaderActivity extends Activity {
     private int provIndex = -1, provStart, provEnd;
     private int pendingJumpChapter = -1, pendingJumpOffset;
     private boolean firstShown;
-    private int availH;
+    private int availH, availW;
     private String leftBase = "";
 
     private static class Page { int chapter; int start, end; }   // [start, end) = 这一页在章节文字里的字符范围（文字不另存一份：长篇网文要多占几十 MB）
@@ -137,6 +147,10 @@ public class ReaderActivity extends Activity {
         // 同一个文件的几种写法（/sdcard、/storage/emulated/0）都记在 /data/media/0 下面：进度和书库里的书对得上
         for (String pre : new String[] { "/sdcard/", "/storage/emulated/0/", "/storage/self/primary/" })
             if (path.startsWith(pre)) { path = "/data/media/0/" + path.substring(pre.length()); break; }
+        Epub.inlineAcquire();
+        inlAcquired = true;
+        inlStore = new InlineImage.Store(new File(path));
+        inlStore.onLoaded = new Runnable() { @Override public void run() { if (content != null) content.invalidate(); } };
         bookNotes.clear();
         bookNotes.addAll(BookNotes.load(this, path));
         String name = new File(path).getName();
@@ -150,7 +164,8 @@ public class ReaderActivity extends Activity {
         pageRoot = pageView;
         pageView.setBackgroundColor(Color.WHITE);
         if (bgMode != 3) applyBackground();   // 图片背景在加载线程里先读好，和第一页一起出来（见 load）
-        setContentView(pageView);
+        // 单独横屏（#264）：不转整个系统（那要重启安卓），只把这一页横过来画；触摸由 Android 按旋转自动换算
+        if (rot != 0) setContentView(new RotFrame(this, pageView, rot)); else setContentView(pageView);
         Perf.measure(pageView, "reader");
 
         FrameLayout holder = new FrameLayout(this);
@@ -170,7 +185,11 @@ public class ReaderActivity extends Activity {
         content.setOnLongClickListener(new View.OnLongClickListener() {
             @Override public boolean onLongClick(View v) {
                 if (isPdf || chromeVisible || swiped || lastX < 0) return false;
-                return selectTextAt(lastX, lastY, false);
+                selDragging = true;   // 手指不抬起接着拖：一个字一个字地扩 / 缩选中范围（#321：长按只能选一整句 / 整段）
+                boolean ok = selectTextAt(lastX, lastY, false);
+                if (!ok || selStart < 0) selDragging = false;
+                else { selAnchorS = selStart; selAnchorE = selEnd; selMoved = false; }
+                return ok;
             }
         });
         holder.addView(content, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
@@ -272,13 +291,18 @@ public class ReaderActivity extends Activity {
         pageView.addView(bottomBox, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM));
 
         availH = prefs().getInt(availHKey(), 0);
+        availW = prefs().getInt("w" + availHKey(), 0);
         content.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
             @Override public void onLayoutChange(View v, int l, int t, int r, int b, int ol, int ot, int or, int ob) {
-                int hh = b - t;
-                if (hh <= 0 || hh == (availH > 0 ? availH : getResources().getDisplayMetrics().heightPixels)) return;
-                android.util.Log.i("VeraHome", "reader: text area " + hh + " px, screen " + getResources().getDisplayMetrics().heightPixels);
-                availH = hh;
-                prefs().edit().putInt(availHKey(), hh).apply();
+                int hh = b - t, ww = r - l;
+                // 横屏时正文区比整屏窄（系统栏占掉一截）：按实际宽度分页，不然竖排最左几列、横排行尾会被截掉（#285）
+                boolean hChg = hh > 0 && hh != (availH > 0 ? availH : scrH());
+                boolean wChg = ww > 0 && ww != (availW > 0 ? availW : scrW());
+                if (!hChg && !wChg) return;
+                android.util.Log.i("VeraHome", "reader: text area " + ww + "x" + hh + " px, screen " + scrW() + "x" + scrH());
+                if (hh > 0) availH = hh;
+                if (ww > 0) availW = ww;
+                prefs().edit().putInt(availHKey(), availH).putInt("w" + availHKey(), availW).apply();
                 if (!pages.isEmpty()) v.post(new Runnable() { @Override public void run() { rebuildKeepPosition(); } });
             }
         });
@@ -337,11 +361,11 @@ public class ReaderActivity extends Activity {
     /** 分页用的画笔、宽、高：主线程上取好，后台线程只读。 */
     private static final class Geometry {
         android.text.TextPaint tp; int w, h; android.text.Layout.Alignment al; String sig; int indentPx, paraPx; float lineSpacing;
+        boolean vertical; int indentChars;
     }
 
     private String availHKey() {
-        android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
-        return "availH_" + dm.widthPixels + "x" + dm.heightPixels;
+        return "availH_" + scrW() + "x" + scrH();
     }
 
     private void applyFontWeight(android.graphics.Paint p, float textPx) {
@@ -360,6 +384,16 @@ public class ReaderActivity extends Activity {
         }
     }
 
+    /** 正文宽度放下整数个汉字后余下的像素；余数太大（字号极大）时不动。 */
+    private static int cjkSlack(android.graphics.Paint tp, int w) {
+        float adv = tp.measureText("\u4e2d");
+        if (adv < 4f || w <= 0) return 0;
+        int n = (int) (w / adv);
+        if (n < 4) return 0;
+        int s = (int) Math.floor(w - n * adv - 0.5f);
+        return s > 0 && s < adv ? s : 0;
+    }
+
     private Geometry geometry() {
         Geometry g = new Geometry();
         android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
@@ -368,19 +402,22 @@ public class ReaderActivity extends Activity {
         float px = textSize * dm.scaledDensity;
         g.tp.setTextSize(px);
         applyFontWeight(g.tp, px);
-        g.w = Math.max(200, dm.widthPixels - 2 * dp(marginDp));
+        g.w = Math.max(200, Math.min(scrW(), availW > 0 ? availW : scrW()) - 2 * dp(marginDp));
+        if (!vertical) g.w -= cjkSlack(g.tp, g.w);
         // 正文区域高度：隐藏工具栏时正文占满整屏（默认 vmarginDp=32 -> 上边距 dp(34) 给状态栏，下边距 dp(30) 给页脚）。
         // 打开书时正文还没排版，先按屏幕高度算；排版后实际高度不一样才改（见 onCreate 里的监听），前后用的是同一个数。
-        int viewH = availH > 0 ? availH : dm.heightPixels;
+        int viewH = availH > 0 ? availH : scrH();
         int topPad = dp(vmarginDp + 2), botPad = dp(Math.max(20, vmarginDp - 2));
         g.h = Math.max(240, viewH - topPad - botPad);
         g.al = align == 1 ? android.text.Layout.Alignment.ALIGN_CENTER : android.text.Layout.Alignment.ALIGN_NORMAL;
         g.sig = textSize + "|" + lineSpacing + "|" + marginDp + "|" + align + "|" + fontPath + "|" + g.w + "x" + g.h
             + (fontWeight == 2 ? "|B" : fontWeight == 1 ? "|W1" : "")
-            + (indent > 0 || paraSpacing > 0 ? "|" + indent + "|" + paraSpacing : "");
-        g.indentPx = Math.round(indent * textSize * dm.scaledDensity);
+            + (effIndent() > 0 || paraSpacing > 0 ? "|" + effIndent() + "|" + paraSpacing : "");
+        g.indentPx = Math.round(effIndent() * textSize * dm.scaledDensity);
         g.paraPx = Math.round(paraSpacing * textSize * dm.scaledDensity);
         g.lineSpacing = lineSpacing;
+        g.vertical = vertical; g.indentChars = Math.max(0, Math.min(2, effIndent()));
+        if (vertical) g.sig += "|V";
         return g;
     }
 
@@ -394,6 +431,7 @@ public class ReaderActivity extends Activity {
         final int loadGen = rebuildGen;
         final SharedPreferences p = prefs();
         final boolean hasPos = p.contains("c:" + path);
+        syncSince = p.getLong("r:" + path, 0);   // 先显示的那一页一存盘，r: 就变成“现在”了：外部进度要和打开以前的比
         final int c0 = p.getInt("c:" + path, 0), o0 = p.getInt("o:" + path, 0);
         final String entry0 = p.getString("e:" + path, null);
         final boolean fresh = !p.contains("p:" + path);          // 没打开过：从头排第一页
@@ -456,7 +494,7 @@ public class ReaderActivity extends Activity {
                     } else {
                         Chapter c = new Chapter();
                         c.title = f.getName();
-                        c.text = Docs.convert(f.getName(), readText(f)).replace(Epub.IMG, ' ');   // HTML / Markdown / FB2 先转成纯文字；IMG 只表示 EPUB 插图
+                        c.text = Docs.convert(f.getName(), readText(f)).replace(Epub.IMG, ' ').replace(Epub.INL, ' ');   // HTML / Markdown / FB2 先转成纯文字；IMG 只表示 EPUB 插图
                         if (c.text.trim().length() == 0) throw new Exception("这是一个空文件");
                         all = new ArrayList<Chapter>();
                         all.add(c);
@@ -506,7 +544,7 @@ public class ReaderActivity extends Activity {
                         @Override public void run() {
                             opened();
                             content.setJustify(false);
-                            content.setText("打不开这本书：\n\n" + msg);
+                            content.setText(L.t("打不开这本书：\n\n" + msg));
                             content.setVisibility(View.VISIBLE);
                             firstShown = true;
                         }
@@ -610,8 +648,8 @@ public class ReaderActivity extends Activity {
             if (pageInfo != null) pageInfo.setText(right);
         } else {
             if (footLeft != null) footLeft.setText(chTitle);
-            if (pageOverlay != null) pageOverlay.setText(footRightText("分页中…"));
-            if (pageInfo != null) pageInfo.setText("分页中…");
+            if (pageOverlay != null) pageOverlay.setText(L.t(footRightText("分页中…")));
+            if (pageInfo != null) pageInfo.setText(L.t("分页中…"));
         }
     }
 
@@ -646,6 +684,8 @@ public class ReaderActivity extends Activity {
         }
         if (provIndex >= 0) page = pageAt(provIndex, provStart);
         else page = savedTextPage();
+        int synced = syncedPage();
+        if (synced >= 0 && synced != page) { page = synced; provIndex = -1; }
         boolean sameText = provIndex >= 0 && pages.get(page).chapter == provIndex && pages.get(page).start == provStart
             && pageText(pages.get(page)).equals(String.valueOf(content.getText()));
         if (pendingTurn > 0 && page < pages.size() - 1) { page++; sameText = false; }
@@ -840,23 +880,109 @@ public class ReaderActivity extends Activity {
         // 全屏下一页：无论经典还是方块风格，仅顶部条带唤出工具栏，其余区域一律下一页
         if (tapMode == 1) { if (lastY < h * 0.14f) toggleChrome(); else next(); return; }
         // 三栏：左三分之一上一页、中间一栏叫出 / 收起工具栏、右三分之一下一页
-        if (tapMode == 2) { if (lastX < w / 3f) prev(); else if (lastX > w * 2 / 3f) next(); else toggleChrome(); return; }
+        // 竖排时点按方向：默认和横排一样（左边上一页、右边下一页，#266）；排版里可以改成“像翻纸书”（左边下一页）
+        float tx = flipTaps() ? w - lastX : lastX;
+        if (tapMode == 2) { if (tx < w / 3f) prev(); else if (tx > w * 2 / 3f) next(); else toggleChrome(); return; }
         // 默认模式（tapMode == 0，经典与方块风格统一）：顶部条带或屏幕中间区域叫出工具栏，左边四分之一上一页，其余下一页
-        if (lastY < h * 0.14f || (lastX > w / 3f && lastX < w * 2 / 3f && lastY > h / 4f && lastY < h * 3 / 4f)) toggleChrome();
-        else if (lastX < w / 4f) prev();
+        if (lastY < h * 0.14f || (tx > w / 3f && tx < w * 2 / 3f && lastY > h / 4f && lastY < h * 3 / 4f)) toggleChrome();
+        else if (tx < w / 4f) prev();
         else next();
     }
     private float lastX = -1, lastY = -1;
     private boolean swiped;
+
+    /** 单独横屏的角度：0 竖屏；270 = 横屏（左，顶边在左手）；90 = 横屏（右）。 */
+    private int rot;
+    /** 页面的逻辑宽高：横屏时是屏幕的高和宽。分页、背景、弹框都按它算。 */
+    private int scrW() { android.util.DisplayMetrics dm = getResources().getDisplayMetrics(); return rot == 0 ? dm.widthPixels : dm.heightPixels; }
+    private int scrH() { android.util.DisplayMetrics dm = getResources().getDisplayMetrics(); return rot == 0 ? dm.heightPixels : dm.widthPixels; }
+    private final float[] tpt = new float[2];
+    private final android.graphics.Matrix tinv = new android.graphics.Matrix();
+    /** 触摸点换成页面（pageRoot）里的坐标：竖屏时就是窗口坐标，和以前一样。 */
+    private float[] pagePoint(android.view.MotionEvent e) {
+        tpt[0] = e.getX(); tpt[1] = e.getY();
+        if (rot != 0 && pageRoot != null) {
+            tpt[0] -= pageRoot.getLeft(); tpt[1] -= pageRoot.getTop();
+            pageRoot.getMatrix().invert(tinv);
+            tinv.mapPoints(tpt);
+        }
+        return tpt;
+    }
+    /** 正文在页面里的位置（横屏时不能用 getLocationInWindow：那是转过以后的屏幕坐标）。 */
+    private void contentLoc(int[] loc) {
+        if (rot == 0) { content.getLocationInWindow(loc); return; }
+        int x = 0, y = 0;
+        for (View v = content; v != null && v != pageRoot; v = (View) v.getParent()) {
+            x += v.getLeft() - v.getScrollX(); y += v.getTop() - v.getScrollY();
+            if (!(v.getParent() instanceof View)) break;
+        }
+        loc[0] = x; loc[1] = y;
+    }
+
+    /** 把一个子控件按 rot 度横过来铺满整屏：子控件量成（屏高 × 屏宽），绕中心转。 */
+    static final class RotFrame extends ViewGroup {
+        private final View child; private final int deg;
+        RotFrame(android.content.Context c, View child, int deg) { super(c); this.child = child; this.deg = deg; addView(child); setBackgroundColor(Color.WHITE); }
+        @Override protected void onMeasure(int ws, int hs) {
+            int w = MeasureSpec.getSize(ws), h = MeasureSpec.getSize(hs);
+            setMeasuredDimension(w, h);
+            child.measure(MeasureSpec.makeMeasureSpec(h, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(w, MeasureSpec.EXACTLY));
+        }
+        @Override protected void onLayout(boolean changed, int l, int t, int r, int b) {
+            int w = r - l, h = b - t, cw = child.getMeasuredWidth(), ch = child.getMeasuredHeight();
+            int cl = (w - cw) / 2, ct = (h - ch) / 2;
+            child.layout(cl, ct, cl + cw, ct + ch);
+            child.setPivotX(cw / 2f); child.setPivotY(ch / 2f);
+            child.setRotation(deg);
+        }
+    }
+    /** 竖排时左右翻页对调（像翻纸书：左边下一页）。默认不对调，和横排一样（#266）。 */
+    private boolean vflip;
+    /** 竖排不用首行缩进（横排的设置留着，切回横排自动恢复，#279）。 */
+    private int effIndent() { return vertical ? 0 : indent; }
+    private boolean flipTaps() { return vertical && vflip && !isPdf; }
+    static final String[] LAND_L = { "竖屏", "横屏（左）", "横屏（右）" };
+    private int landIndex() { return rot == 270 ? 1 : rot == 90 ? 2 : 0; }
+    /** 换阅读页方向：存下来，重开这一页（停在同一处：进度在 onPause 里存过）。 */
+    private void setLand(int i) {
+        if (i == landIndex()) return;
+        prefs().edit().putInt("land", i).apply();
+        VeraToast.show(this, i == 0 ? "阅读页回到竖屏" : "阅读页已横过来（只转阅读页，设置等对话框仍是竖的）");
+        recreate();
+    }
+    private void setVflip(boolean on) { vflip = on; prefs().edit().putBoolean("vflip", on).apply(); }
     /** 左右划翻页：往左划下一页，往右划上一页；抬手时翻一次，不跟手。 */
     @Override public boolean dispatchTouchEvent(android.view.MotionEvent e) {
         Perf.touch(e);
+        if (selDragging) {
+            float[] dp0 = pagePoint(e);
+            switch (e.getActionMasked()) {
+            case android.view.MotionEvent.ACTION_MOVE: selDragTo(dp0[0], dp0[1], false); return true;
+            case android.view.MotionEvent.ACTION_UP: {
+                android.view.MotionEvent c = android.view.MotionEvent.obtain(e);   // 正文那边别留着“按下”状态
+                c.setAction(android.view.MotionEvent.ACTION_CANCEL);
+                super.dispatchTouchEvent(c);
+                c.recycle();
+                selDragging = false;
+                selDragTo(dp0[0], dp0[1], true);
+                refreshPageHighlights();
+                if (selStart >= 0 && selEnd > selStart) showHighlightBar(null, selStart, selEnd, false, dp0[1]);
+                swiped = false;
+                return true; }
+            case android.view.MotionEvent.ACTION_CANCEL:
+                selDragging = false;
+                if (selStart >= 0 && selEnd > selStart) showHighlightBar(null, selStart, selEnd, false, lastY);
+                return true;
+            default: break;
+            }
+        }
         if (notePop != null || hlPop != null) return super.dispatchTouchEvent(e);   // 注释框 / 高亮操作栏开着：不翻页、不划页
         int slop = android.view.ViewConfiguration.get(this).getScaledTouchSlop() * 4;
+        float[] pp = pagePoint(e); final float ex = pp[0], ey = pp[1];
         switch (e.getActionMasked()) {
-        case android.view.MotionEvent.ACTION_DOWN: lastX = e.getX(); lastY = e.getY(); swiped = false; break;
+        case android.view.MotionEvent.ACTION_DOWN: lastX = ex; lastY = ey; swiped = false; break;
         case android.view.MotionEvent.ACTION_MOVE:
-            if (!swiped && !chromeVisible && Math.abs(e.getX() - lastX) > slop && Math.abs(e.getX() - lastX) > 2 * Math.abs(e.getY() - lastY)) {
+            if (!swiped && !chromeVisible && Math.abs(ex - lastX) > slop && Math.abs(ex - lastX) > 2 * Math.abs(ey - lastY)) {
                 swiped = true;
                 android.view.MotionEvent c = android.view.MotionEvent.obtain(e);
                 c.setAction(android.view.MotionEvent.ACTION_CANCEL);
@@ -866,11 +992,11 @@ public class ReaderActivity extends Activity {
             if (swiped) return true;
             break;
         case android.view.MotionEvent.ACTION_UP:
-            if (swiped) { if (e.getX() < lastX) next(); else prev(); swiped = false; return true; }
+            if (swiped) { if ((ex < lastX) != flipTaps()) next(); else prev(); swiped = false; return true; }
             // 拖动过的手指不算点按。底边上划“返回”（宿主手势，veradroid-input）在认出手势之前会先把按下交给 Android，
             // 认出来以后用“抬起”收回这次触摸——Android 看到的是一次往上拖的点按，以前正文就先翻一页再退出。
             // 竖着拖、斜着拖都不翻页；真正的点按抖动远小于这个距离。
-            if (!chromeVisible && (Math.abs(e.getX() - lastX) > slop / 2 || Math.abs(e.getY() - lastY) > slop / 2)) {
+            if (!chromeVisible && (Math.abs(ex - lastX) > slop / 2 || Math.abs(ey - lastY) > slop / 2)) {
                 android.view.MotionEvent c = android.view.MotionEvent.obtain(e);
                 c.setAction(android.view.MotionEvent.ACTION_CANCEL);
                 super.dispatchTouchEvent(c);
@@ -1096,6 +1222,19 @@ public class ReaderActivity extends Activity {
     private void flipCount(boolean on) { HostLink.epd(on ? "FLIPCOUNT 1" : "FLIPCOUNT 0"); }
 
     /**
+     * 翻页动画开关也是按前台的包给的：桌面这个包在前台时宿主发 ANIM 0（设置页不能动画），阅读器也在这个包里，
+     * 所以老机型（i.MX，没有一次性 SWIPE）和 KFB_SWIPE=2 的机型（只认 ANIM，不认 SWIPE）在自带阅读器里一直没有动画，
+     * 微信读书里却有（#283）。阅读器在前台时按全局设置打开，离开时关掉。
+     */
+    private void animOn(boolean on) {
+        if (!on) { HostLink.epd("ANIM 0"); return; }
+        java.util.Map<String, String> cfg = HostLink.kv(HostLink.KFB + "settings");
+        int m = HostLink.num(cfg, "KFB_ANIM_MODE", 0);
+        if (m <= 0) return;
+        HostLink.epd("ANIM " + m + " " + HostLink.num(cfg, "KFB_ANIM_DIR", 0) + " " + HostLink.num(cfg, "KFB_ANIM_STEPS", 3) + " " + HostLink.num(cfg, "KFB_ANIM_MIN", 50));
+    }
+
+    /**
      * 翻页动画（模式里的开关 = 宿主的 KFB_ANIM_MODE，全局）。显示桥只在“变化面积超过 KFB_ANIM_MIN（45%）”时才让控制器滑动；
      * 阅读器的一页字只有字形变了，行距大的页、章尾半页、标题页常常不到这个比例，所以开关打开也看不出区别（PW5 用户反馈“没效果”）。
      * 阅读器知道这一下就是翻页：开着动画时直接请显示桥把下一次变化滑进来（SWIPE 一次性，方向按翻页方向，步数用 KFB_ANIM_STEPS）。
@@ -1184,7 +1323,7 @@ public class ReaderActivity extends Activity {
         Page p = pages.get(Math.max(0, Math.min(pages.size() - 1, page)));
         applyStyle();
         String ch = chapters.get(p.chapter).text;
-        setPageText(indent > 0 || paraSpacing > 0 ? styled(ch, p.start, p.end) : pageText(p), ch, p.start, p.end);
+        setPageText(effIndent() > 0 || paraSpacing > 0 || InlineImage.has(ch, p.start, p.end) ? styled(ch, p.start, p.end) : pageText(p), ch, p.start, p.end);
         paintProgress();
         if (blk && chromeVisible) paintBlocksTop();
         if (bookTitle.length() > 0 && !bookTitle.equals(String.valueOf(title.getText()))) title.setText(bookTitle);
@@ -1221,7 +1360,7 @@ public class ReaderActivity extends Activity {
     private boolean followLinkAt() {
         if (isPdf || shownLinks.isEmpty()) return false;
         int[] loc = new int[2];
-        content.getLocationInWindow(loc);
+        contentLoc(loc);
         int i = content.linkAt(lastX - loc[0], lastY - loc[1], dp(16));
         if (i < 0 || i >= shownLinks.size()) return false;
         // 注释号那一行的上下边（窗口坐标）：注释框贴着这一行放，不切半行字
@@ -1286,8 +1425,8 @@ public class ReaderActivity extends Activity {
         FrameLayout scrim = new FrameLayout(this);     // 整屏透明（画面不变，不刷屏）：点框外面收起，不翻页
         scrim.setClickable(true);
         scrim.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { closeNote(true); } });
-        int W = pageRoot.getWidth() > 0 ? pageRoot.getWidth() : getResources().getDisplayMetrics().widthPixels;
-        int H = pageRoot.getHeight() > 0 ? pageRoot.getHeight() : getResources().getDisplayMetrics().heightPixels;
+        int W = pageRoot.getWidth() > 0 ? pageRoot.getWidth() : scrW();
+        int H = pageRoot.getHeight() > 0 ? pageRoot.getHeight() : scrH();
         int side = dp(8), pad = dp(14), st = Math.max(2, dp(2)), gap = dp(30);   // 框比正文左右各宽出一点：盖住的行两头不露半个字
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
@@ -1357,6 +1496,7 @@ public class ReaderActivity extends Activity {
                 int m = dp(4);
                 noteRect[0] = Math.max(0, loc[0] - m); noteRect[1] = Math.max(0, loc[1] - m);
                 noteRect[2] = fbox.getWidth() + 2 * m; noteRect[3] = fbox.getHeight() + 2 * m;
+                if (rot != 0) { android.util.DisplayMetrics sdm = getResources().getDisplayMetrics(); noteRect[0] = 0; noteRect[1] = 0; noteRect[2] = sdm.widthPixels; noteRect[3] = sdm.heightPixels; }   // 横屏：框的屏幕位置转过了，整屏算
                 epdClean();
                 return true;
             }
@@ -1394,7 +1534,7 @@ public class ReaderActivity extends Activity {
         if (chapters.isEmpty()) { VeraToast.show(this, "还在读这本书，稍等一下再搜"); return; }
         final android.widget.EditText in = Ui.editText(this);
         in.setSingleLine(true);
-        in.setHint("要找的字词");
+        in.setHint(L.t("要找的字词"));
         in.setText(lastQuery);
         in.setSelection(lastQuery.length());
         new VeraDialog.Builder(this).title("在书中搜索").view(in)
@@ -1498,7 +1638,10 @@ public class ReaderActivity extends Activity {
     @Override public void onBackPressed() {
         if (closeHighlightBar()) return;
         if (closeNote(true)) return;
-        if (highlightMode) { highlightMode = false; VeraToast.show(this, "已退出划词高亮模式"); return; }
+        if (highlightMode) { highlightMode = false; hlModeBadge(); VeraToast.show(this, "已退出划词高亮模式"); return; }
+        // 菜单开着时返回 = 收起菜单回到正文，不退出这本书（#282）
+        if (blk && sheetOpen >= 0) { openSheet(-1); return; }
+        if (chromeVisible) { toggleChrome(); return; }
         if (!backStack.isEmpty() && !chromeVisible) { goBack(); return; }
         super.onBackPressed();
     }
@@ -1545,9 +1688,17 @@ public class ReaderActivity extends Activity {
         int i = start + trimEnd(chapter.substring(start, Math.min(chapter.length(), Math.max(start, end)))).length();
         while (i < chapter.length() && (chapter.charAt(i) == ' ' || chapter.charAt(i) == '\t')) i++;
         content.setContinues(i < chapter.length() && chapter.charAt(i) != '\n' && chapter.charAt(i) != '\r');
-        markLinks(chapter, start, t.length());
-        markHighlights(chapter, start, t.length());
-        content.setText(t);
+        if (vertical) {
+            Geometry g = geometry();
+            content.setVertical(true, g.w, g.h, g.lineSpacing, g.indentChars, start == 0 || chapter.charAt(start - 1) == '\n');
+            content.setLinks(null); content.setHighlights(null);
+            shownChapIdx = -1;
+        } else {
+            content.setVertical(false, 0, 0, 0, 0, false);
+            markLinks(chapter, start, t.length());
+            markHighlights(chapter, start, t.length());
+        }
+        content.setText(Zh.convert(this, t, zhMode));
     }
 
     // ------------------------------------------------------------------ 高亮与笔记（长按或划词模式选中段落/句子，JSON 持久化 + Markdown 导出）
@@ -1557,6 +1708,12 @@ public class ReaderActivity extends Activity {
     private int shownChapIdx = -1;
     private int shownPageLen;
     private int selStart = -1, selEnd = -1;
+    /** 长按后手指还按着：拖动改选中范围（锚点 = 长按选中的那一句），抬起再出操作栏。 */
+    private boolean selDragging, selMoved;
+    private int selAnchorS = -1, selAnchorE = -1;
+    private long selDragDrawn;
+    /** 长按时手指下那个字在本页文字里的位置（查字典从这里开始取词，#293）。 */
+    private int lookupOff = -1;
     private boolean highlightMode;
     private FrameLayout hlPop;
 
@@ -1599,7 +1756,7 @@ public class ReaderActivity extends Activity {
     private boolean tapHighlightAt() {
         if (isPdf || shownNotes.isEmpty()) return false;
         int[] loc = new int[2];
-        content.getLocationInWindow(loc);
+        contentLoc(loc);
         int idx = content.highlightAt(lastX - loc[0], lastY - loc[1], dp(10));
         if (idx < 0 || idx >= shownNotes.size()) return false;
         showHighlightBar(shownNotes.get(idx), -1, -1, false, lastY);
@@ -1611,11 +1768,15 @@ public class ReaderActivity extends Activity {
         CharSequence cs = content.getText();
         if (cs == null || cs.length() == 0) return false;
         int[] loc = new int[2];
-        content.getLocationInWindow(loc);
+        contentLoc(loc);
         int off = content.offsetAt(rawX - loc[0], rawY - loc[1]);
         if (off < 0) return false;
+        lookupOff = off;
         String pageStr = cs.toString();
-        int[] bounds = wholeParagraph ? BookNotes.paragraphBounds(pageStr, off) : BookNotes.sentenceBounds(pageStr, off);
+        int[] bounds = wholeParagraph ? BookNotes.paragraphBounds(pageStr, off)
+            : off < pageStr.length() && isWordChar(pageStr.charAt(off)) ? wordBounds(pageStr, off)      // #369：英文长按选一个词（查词、划单词）
+            : off < pageStr.length() && isCjk(pageStr.charAt(off)) ? cjkWordBounds(pageStr, off)        // 中文也像 Kindle 一样先选一个词，拖动再扩大（群反馈：长按直接全选整句）
+            : BookNotes.sentenceBounds(pageStr, off);
         if (bounds == null || bounds[1] <= bounds[0]) return false;
         selStart = bounds[0];
         selEnd = bounds[1];
@@ -1630,8 +1791,104 @@ public class ReaderActivity extends Activity {
                 return true;
             }
         }
-        showHighlightBar(null, selStart, selEnd, wholeParagraph, rawY);
+        if (!selDragging) showHighlightBar(null, selStart, selEnd, wholeParagraph, rawY);
         return true;
+    }
+
+    private static boolean isWordChar(char c) {
+        return (c < 0x2E80) && (Character.isLetterOrDigit(c) || c == '\'' || c == '\u2019');   // 拉丁、西里尔等；中日韩不算（按字选）
+    }
+
+    private static boolean isCjk(char c) {
+        Character.UnicodeBlock b = Character.UnicodeBlock.of(c);
+        return b == Character.UnicodeBlock.CJK_UNIFIED_IDEOGRAPHS || b == Character.UnicodeBlock.CJK_UNIFIED_IDEOGRAPHS_EXTENSION_A
+            || b == Character.UnicodeBlock.CJK_COMPATIBILITY_IDEOGRAPHS || b == Character.UnicodeBlock.HIRAGANA || b == Character.UnicodeBlock.KATAKANA
+            || b == Character.UnicodeBlock.HANGUL_SYLLABLES;
+    }
+
+    /** 中日文按词典分词（ICU 带中文词典）选一个词；分不出来（单字词以外的异常）就选这一个字。只看附近 64 个字，翻页文本很长时也快。 */
+    private static int[] cjkWordBounds(String t, int off) {
+        int a = Math.max(0, off - 32), b = Math.min(t.length(), off + 32);
+        try {
+            java.text.BreakIterator bi = java.text.BreakIterator.getWordInstance(Locale.CHINESE);
+            bi.setText(t.substring(a, b));
+            int rel = off - a;
+            int e = bi.following(rel);
+            int s = bi.previous();
+            if (s != java.text.BreakIterator.DONE && e != java.text.BreakIterator.DONE && s <= rel && e > rel && e - s <= 8) {
+                for (int i = s; i < e; i++) if (!isCjk(t.charAt(a + i))) return new int[] { off, off + 1 };
+                return new int[] { a + s, a + e };
+            }
+        } catch (Throwable ignored) { }
+        return new int[] { off, off + 1 };
+    }
+
+    private static int[] wordBounds(String t, int off) {
+        int s = off, e = off + 1, n = t.length();
+        while (s > 0 && isWordChar(t.charAt(s - 1))) s--;
+        while (e < n && isWordChar(t.charAt(e))) e++;
+        while (e > s + 1 && (t.charAt(e - 1) == '\'' || t.charAt(e - 1) == '\u2019')) e--;
+        return new int[] { s, e };
+    }
+
+    /** 拖动选择：手指一动，选中范围就是“按下的那个字”到“手指这个字”之间（可以比一整句短，#369）；英文两头对齐到整个词。 */
+    private boolean selDragTo(float x, float y, boolean force) {
+        int[] loc = new int[2];
+        contentLoc(loc);
+        int off = content.offsetAt(x - loc[0], y - loc[1]);
+        CharSequence cs = content.getText();
+        if (off < 0 || cs == null) return false;
+        int n = cs.length();
+        int ns = selAnchorS, ne = selAnchorE;
+        int p = lookupOff;
+        if (p >= 0 && p < n && off != p) {
+            String t = cs.toString();
+            int a = Math.min(p, off), b = Math.max(p, off);
+            ns = isWordChar(t.charAt(a)) ? wordBounds(t, a)[0] : a;
+            ne = isWordChar(t.charAt(b)) ? wordBounds(t, b)[1] : Math.min(n, b + 1);
+        } else if (off < selAnchorS) ns = off;
+        else if (off >= selAnchorE) ne = Math.min(n, off + 1);
+        if (ns == selStart && ne == selEnd) return false;
+        selStart = ns; selEnd = ne; selMoved = true;
+        long now = SystemClock.uptimeMillis();
+        if (force || now - selDragDrawn > 180) { selDragDrawn = now; refreshPageHighlights(); }   // 墨水屏：拖得快时别每个字都重画
+        return true;
+    }
+
+    /** 查字典（#293）：后台读用户放进来的 StarDict 词典，查到了弹窗显示。 */
+    private void lookupWord(final String page, final int at) {
+        new Thread(new Runnable() { @Override public void run() {
+            Ui.lowPriority();
+            final List<Dict.Book> books = Dict.books();
+            final List<Dict.Hit> hits = books.isEmpty() ? null : Dict.lookup(books, page, at);
+            final String why = books.isEmpty() ? Dict.why() : null;   // Kindle 书库那个目录走 FUSE，别在主线程列
+            runOnUiThread(new Runnable() { @Override public void run() {
+                if (isFinishing()) return;
+                if (books.isEmpty()) {
+                    new VeraDialog.Builder(ReaderActivity.this).title("还没有词典").message(why).negative("知道了", null).show();
+                    return;
+                }
+                if (hits == null || hits.isEmpty()) { VeraToast.show(ReaderActivity.this, "词典里没查到"); return; }
+                StringBuilder sb = new StringBuilder();
+                for (Dict.Hit h : hits) {
+                    if (sb.length() > 0) sb.append("\n\n");
+                    String t = h.text.length() > 1500 ? h.text.substring(0, 1500) + "…" : h.text;
+                    sb.append("【").append(h.word).append("】").append(books.size() > 1 ? "  " + h.book : "").append('\n').append(t);
+                }
+                // 生词本（R2）：查到的第一个（最长的）词连同这一句、书名一起记下，以后按遗忘曲线复习
+                final String vw = hits.get(0).word;
+                final boolean had = Vocab.has(ReaderActivity.this, vw);
+                new VeraDialog.Builder(ReaderActivity.this).title("查词").message(sb.toString())
+                    .positive(had ? "已在生词本" : "加入生词本", new Runnable() { @Override public void run() {
+                        String ctx = "";
+                        int[] sb2 = BookNotes.sentenceBounds(page, Math.max(0, Math.min(page.length() - 1, at)));
+                        if (sb2 != null && sb2[1] > sb2[0]) ctx = page.substring(sb2[0], sb2[1]).replace('\n', ' ').trim();
+                        boolean added = Vocab.add(ReaderActivity.this, vw, ctx, bookTitle);
+                        VeraToast.show(ReaderActivity.this, added ? "已加入生词本：" + vw + "（首页“生词复习”卡片 / 我的 › 生词本）" : "“" + vw + "”已经在生词本里");
+                    } })
+                    .negative("关闭", null).show();
+            } });
+        } }, "dict").start();
     }
 
     private boolean closeHighlightBar() {
@@ -1715,6 +1972,16 @@ public class ReaderActivity extends Activity {
                             refreshPageHighlights();
                             showHighlightBar(null, selStart, selEnd, true, tapY);
                         } else VeraToast.show(ReaderActivity.this, "已是整段");
+                    }
+                }), hlBtnLp(true));
+            }
+            if (lookupOff >= lStart && lookupOff < lEnd) {
+                final int at = lookupOff;
+                btns.addView(hlBtn("查词", false, new View.OnClickListener() {
+                    @Override public void onClick(View v) {
+                        CharSequence cs = content.getText();
+                        closeHighlightBar();
+                        if (cs != null) lookupWord(cs.toString(), at);
                     }
                 }), hlBtnLp(true));
             }
@@ -1832,6 +2099,7 @@ public class ReaderActivity extends Activity {
         BookNotes.save(this, path, bookNotes);
         Journal.setNotes(this, path, bookTitle, "", bookNotes.size());
         File md = BookNotes.exportMarkdown(bookTitle.length() > 0 ? bookTitle : new File(path).getName(), bookNotes);
+        NotesSync.push(this, bookTitle.length() > 0 ? bookTitle : new File(path).getName(), bookNotes);   // N4：发到用户自己的 flomo / Readwise
         if (toastExport) {
             if (md != null) VeraToast.show(this, "已导出：" + md.getAbsolutePath());
             else VeraToast.show(this, "导出失败，请检查存储权限");
@@ -1844,7 +2112,7 @@ public class ReaderActivity extends Activity {
         in.setMinLines(3);
         in.setMaxLines(6);
         in.setGravity(Gravity.TOP | Gravity.START);
-        in.setHint("输入你的读书笔记…");
+        in.setHint(L.t("输入你的读书笔记…"));
         if (existing != null && existing.note != null) {
             in.setText(existing.note);
             in.setSelection(existing.note.length());
@@ -1884,7 +2152,23 @@ public class ReaderActivity extends Activity {
     private void toggleHighlightMode() {
         highlightMode = !highlightMode;
         if (chromeVisible) toggleChrome();
-        VeraToast.show(this, highlightMode ? "划词高亮已开启：点按段落/句子即可高亮，按返回键退出" : "已关闭划词高亮模式");
+        hlModeBadge();
+        VeraToast.show(this, highlightMode ? "划词高亮已开启：点按句子即可高亮，点右上角“退出划线”结束" : "已关闭划词高亮模式");
+    }
+
+    /** 划词高亮模式开着时右上角一直有个“退出划线”胶囊（FB-308：以前只能用返回手势退出，看不出怎么退）。 */
+    private TextView hlBadge;
+    private void hlModeBadge() {
+        if (pageRoot == null) return;
+        if (!highlightMode) { if (hlBadge != null) { pageRoot.removeView(hlBadge); hlBadge = null; } return; }
+        if (hlBadge != null) return;
+        hlBadge = Blocks.button(this, "划线中 · 退出", true, new View.OnClickListener() {
+            @Override public void onClick(View v) { if (highlightMode) toggleHighlightMode(); }
+        });
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+            Gravity.BOTTOM | Gravity.START);   // 页脚左边那一块：不盖住正文
+        lp.bottomMargin = dp(2); lp.leftMargin = dp(12);
+        pageRoot.addView(hlBadge, lp);
     }
 
     private void noteItemMenu(final BookNotes.Entry e) {
@@ -1948,8 +2232,8 @@ public class ReaderActivity extends Activity {
     private void showImage(final Epub.Img im) {
         final int token = ++imgToken;
         final File book = new File(path);
-        final int w = Math.max(1, content.getWidth() > 0 ? content.getWidth() : getResources().getDisplayMetrics().widthPixels);
-        final int h = Math.max(1, content.getHeight() > 0 ? content.getHeight() : getResources().getDisplayMetrics().heightPixels);
+        final int w = Math.max(1, content.getWidth() > 0 ? content.getWidth() : scrW());
+        final int h = Math.max(1, content.getHeight() > 0 ? content.getHeight() : scrH());
         imgView.setVisibility(View.VISIBLE);
         new Thread(new Runnable() { @Override public void run() {
             Bitmap bm = null;
@@ -1973,7 +2257,7 @@ public class ReaderActivity extends Activity {
                 Bitmap old = imgBitmap;
                 imgBitmap = fb;
                 if (fb != null) imgView.setImageBitmap(fb);
-                else { imgView.setImageDrawable(null); content.setText("（这张插图读不出来：" + im.src + "）"); imgView.setVisibility(View.GONE); }
+                else { imgView.setImageDrawable(null); content.setText(L.t("（这张插图读不出来：" + im.src + "）")); imgView.setVisibility(View.GONE); }
                 if (old != null && old != fb && !old.isRecycled()) old.recycle();
             } });
         } }, "reader-img").start();
@@ -1986,6 +2270,25 @@ public class ReaderActivity extends Activity {
         imgView.setImageDrawable(null);
         if (imgBitmap != null && !imgBitmap.isRecycled()) imgBitmap.recycle();
         imgBitmap = null;
+    }
+
+    /** 一键竖排 / 回到横排：重新分页，停在同一段文字。 */
+    void setVertical(boolean on) {
+        if (on == vertical) return;
+        vertical = on;
+        saveStyle();
+        if (isPdf || isPdfExt()) { VeraToast.show(this, "PDF 是固定版式，不能竖排"); return; }
+        rebuildKeepPosition();
+        VeraToast.show(this, on ? "已切换为竖排：从右往左读，划线 / 笔记请回横排使用" : "已切换为横排");
+    }
+
+    /** 简繁转换：只换显示的字，长度不变，不用重新分页。 */
+    void setZh(int m) {
+        m = Math.max(0, Math.min(2, m));
+        if (m == zhMode) return;
+        zhMode = m;
+        saveStyle();
+        rebuildKeepPosition();
     }
 
     private void setTextSize(int v) {
@@ -2029,6 +2332,7 @@ public class ReaderActivity extends Activity {
         // 插图（Epub.IMG）自己占一页；文字页排到下一张插图之前为止
         if (i < s.length() && s.charAt(i) == Epub.IMG) return i + 1;
         int lim = ReaderTurn.markerLimit(s, Epub.IMG, i, ReaderTurn.MAX_PAGE_SPAN);   // bounded: indexOf scanned the rest of the chapter for every page
+        if (g.vertical) return VText.fit(s, i, lim, g.tp, g.w, g.h, g.lineSpacing > 0 ? g.lineSpacing : lineSpacing, g.indentChars);
         float px = g.tp.getTextSize();
         float ls = g.lineSpacing > 0 ? g.lineSpacing : lineSpacing;
         int perLine = Math.max(6, (int) (g.w / (px * fontWidth())));
@@ -2039,7 +2343,11 @@ public class ReaderActivity extends Activity {
         while (true) {
             int stop = Math.min(lim, i + win);
             CharSequence src = s; int from = i, to = stop;
-            if (g.indentPx > 0 || g.paraPx > 0) { src = spans(s, i, stop, g.indentPx, g.paraPx); from = 0; to = src.length(); }
+            boolean inl = InlineImage.has(s, i, stop);
+            if (g.indentPx > 0 || g.paraPx > 0 || inl) {
+                src = spans(s, i, stop, g.indentPx, g.paraPx); from = 0; to = src.length();
+                if (inl) InlineImage.attach((android.text.Spannable) src, s, i, inlStore, g.tp.getTextSize(), g.w, g.h);
+            }
             android.text.StaticLayout sl = android.text.StaticLayout.Builder.obtain(src, from, to, g.tp, g.w)
                 .setAlignment(g.al).setLineSpacing(0f, ls).setIncludePad(true)
                 .setBreakStrategy(android.text.Layout.BREAK_STRATEGY_SIMPLE)
@@ -2193,7 +2501,9 @@ public class ReaderActivity extends Activity {
     private void showToc() {
         if (toc.size() <= 1) return;
         final int cur = curToc();
-        final int per = Math.max(5, Math.min(14, (int) ((getResources().getDisplayMetrics().heightPixels * 0.62f) / dp(50))));
+        // 行数 + 下面的翻页条要放得进对话框正文的限高（VeraDialog：屏高 65%）。以前按 62% 算行数、再加翻页条就超了，对话框外面
+        // 又套一层翻页条（空的那层），看着像两个分页器（反馈 #332）
+        final int per = Math.max(4, Math.min(14, (int) ((scrH() * 0.65f - dp(72)) / dp(50))));
         final int pagesN = (toc.size() + per - 1) / per;
         tocDlgPage = cur >= 0 ? cur / per : 0;
         final LinearLayout body = new LinearLayout(this);
@@ -2261,7 +2571,7 @@ public class ReaderActivity extends Activity {
 
     /** 后台线程渲染一页 PDF（按页面比例缩到屏幕大小）。 */
     private Bitmap renderPdf(int index) {
-        int w = getResources().getDisplayMetrics().widthPixels, h = getResources().getDisplayMetrics().heightPixels;
+        int w = scrW(), h = scrH();
         PdfRenderer.Page p = pdf.openPage(index);
         try {
             float sc = Math.min(w / (float) p.getWidth(), h / (float) p.getHeight());
@@ -2347,6 +2657,38 @@ public class ReaderActivity extends Activity {
 
     private SharedPreferences prefs() { return Store.prefs(this, "reader"); }
 
+    /**
+     * 手机管理 / 电脑管理工具放进 documents/.vdsync/inbox 的进度（docs/progress-sync.md）：比本机上次读到的新，就跳过去。
+     * 本机自己格式的（带章节 + 位置）直接用；别的按开头那几个字在全书里找，找不到按百分比。没有返回 -1。
+     */
+    private long syncSince = -1;
+    private int syncedPage() {
+        try {
+            if (isPdf || pages.isEmpty()) return -1;
+            SharedPreferences p = prefs();
+            long since = syncSince >= 0 ? syncSince : p.getLong("r:" + path, 0);
+            syncSince = -1;
+            org.json.JSONObject o = ProgressSync.pending(p, path, since);
+            if (o == null) return -1;
+            int pg = -1;
+            if ("veradroid".equals(o.optString("source")) && o.has("chapter") && o.optInt("chapter") < chapters.size()) pg = pageAt(o.optInt("chapter"), o.optInt("offset"));
+            if (pg < 0) {
+                List<String> ts = new ArrayList<String>();
+                for (Chapter c : chapters) ts.add(c.text == null ? "" : c.text);
+                int[] at = ProgressSync.locate(ts, o.optString("snippet", null), o.optDouble("percent", -1));
+                if (at != null) pg = pageAt(at[0], at[1]);
+            }
+            if (pg < 0 && o.has("percent")) pg = (int) Math.round(o.optDouble("percent") * pages.size()) - 1;
+            ProgressSync.consume(o.optString("key"));
+            if (pg < 0) return -1;
+            String src = o.optString("source");
+            VeraToast.show(this, "已跳到" + ("pc".equals(src) ? "电脑" : "手机") + "上的阅读进度");
+            return Math.max(0, Math.min(pages.size() - 1, pg));
+        } catch (Throwable t) {
+            return -1;
+        }
+    }
+
     private int savedPage() {
         try { return prefs().getInt("p:" + path, 0); } catch (Throwable t) { return 0; }
     }
@@ -2385,6 +2727,14 @@ public class ReaderActivity extends Activity {
             if (!isPdf && !pages.isEmpty()) {
                 Page cur = pages.get(Math.max(0, Math.min(pages.size() - 1, page)));
                 e.putInt("c:" + path, cur.chapter).putInt("o:" + path, cur.start);
+                // 进度同步用：这一页开头的几十个字（外部阅读器靠它找到同一处），书名
+                if (cur.chapter < chapters.size() && chapters.get(cur.chapter).text != null) {
+                    String tx = chapters.get(cur.chapter).text;
+                    String sn = tx.substring(Math.min(tx.length(), cur.start), Math.min(tx.length(), cur.start + 60)).replace("\n", "").replace("\r", "").replace(String.valueOf(Epub.IMG), "").replace(String.valueOf(Epub.INL), "").trim();
+                    if (sn.length() > 40) sn = sn.substring(0, 40);
+                    if (sn.length() > 0) e.putString("sn:" + path, sn);
+                }
+                if (bookTitle != null && bookTitle.length() > 0) e.putString("ti:" + path, bookTitle);
                 // 下次打开时先只排这一页用：EPUB 这一章的文件名、排版条件、页脚左边那句
                 if (cur.chapter < chapters.size() && chapters.get(cur.chapter).entry != null) e.putString("e:" + path, chapters.get(cur.chapter).entry);
                 int ti = curToc();
@@ -2399,6 +2749,7 @@ public class ReaderActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         flipCount(true);
+        animOn(true);
         readAnchorUp = SystemClock.uptimeMillis();
         readAnchorWall = System.currentTimeMillis();
         readActiveMs = 0;
@@ -2406,6 +2757,11 @@ public class ReaderActivity extends Activity {
         readPages = 0;
         readPendingPages = 0;
         resumedNow = true;
+        // 阅读器一直开着、在手机 / 电脑上接着读了：回来时也看一眼 .vdsync/inbox（打开书时 load 里也看）
+        if (!isPdf && !pages.isEmpty()) {
+            int sp = syncedPage();
+            if (sp >= 0 && sp != page) { pushBack(page); page = sp; showText(); }
+        }
         Stats.sampleBattery(this);
         if (framed) { StatusBarService.setSuppressed(false); StatusBarService.refresh(this); }
         if (!minimal && footView != null) {
@@ -2418,6 +2774,7 @@ public class ReaderActivity extends Activity {
         resumedNow = false;
         opening = false;
         flipCount(false);
+        animOn(false);
         boolean sleeping = new File(HostLink.CTL + "sleep").exists();
         if (!sleeping && readAnchorUp > 0) {
             long dt = Math.min(SystemClock.uptimeMillis() - readAnchorUp, System.currentTimeMillis() - readAnchorWall);
@@ -2435,9 +2792,19 @@ public class ReaderActivity extends Activity {
         readPendingMs = 0;
         readPendingPages = 0;
         savePage();
+        exportProgress();
         StatusBarService.setSuppressed(false);
         StatusBarService.refresh(this);
         super.onPause();
+    }
+
+    /** 离开阅读器时把全部进度写进书库的 .vdsync/progress.json（手机 / 电脑管理工具读）。 */
+    private void exportProgress() {
+        final SharedPreferences p = prefs();
+        String v = "?";
+        try { v = String.valueOf(getPackageManager().getPackageInfo(getPackageName(), 0).versionCode); } catch (Throwable ignored) { }
+        final String dev = "VeraDroid VeraHome " + v;
+        new Thread(new Runnable() { @Override public void run() { ProgressSync.export(p, dev); } }, "progress-export").start();
     }
 
     @Override protected void onDestroy() {
@@ -2446,6 +2813,8 @@ public class ReaderActivity extends Activity {
         pdfGen++;
         gone = true;
         ui.removeCallbacksAndMessages(null);
+        if (inlStore != null) { inlStore.onLoaded = null; inlStore.clear(); }
+        if (inlAcquired) { inlAcquired = false; Epub.inlineRelease(); }
         // 关文档也排在 PDF 线程上：等正在渲染的那一页画完再关。以前这里最多等 2 秒就关，大 PDF 一页要画 4 秒多，
         // close() 因为页面还开着失败，文档留给 finalize 去关；finalize 又要等全局的 PDF 锁，超过 10 秒整个桌面进程被杀（实测连开 4 次就崩）。
         try {
@@ -2487,6 +2856,12 @@ public class ReaderActivity extends Activity {
             paraSpacing = p.getFloat("para", 0.35f);
             indent = p.getInt("indent", 0);
             minimal = p.getBoolean("minimal", false);
+            JustifiedText.hlStyle = Math.max(0, Math.min(2, p.getInt("hlstyle", 0)));
+            vertical = p.getBoolean("vertical", false);
+            vflip = p.getBoolean("vflip", false);
+            int land = p.getInt("land", 0);
+            rot = land == 1 ? 270 : land == 2 ? 90 : 0;
+            zhMode = Math.max(0, Math.min(2, p.getInt("zh", 0)));
             if (p.contains("fontWeight")) fontWeight = Math.max(0, Math.min(2, p.getInt("fontWeight", 0)));
             else fontWeight = p.getBoolean("bold", false) ? 2 : 0;
             tapMode = p.getInt("tapmode", 0);
@@ -2500,7 +2875,7 @@ public class ReaderActivity extends Activity {
         try {
             prefs().edit().putInt("size", textSize).putString("font", fontPath).putString("fontName", fontName)
                 .putFloat("line", lineSpacing).putInt("margin", marginDp).putInt("vmargin", vmarginDp).putInt("align", align)
-                .putFloat("para", paraSpacing).putInt("indent", indent).putBoolean("minimal", minimal).putBoolean("bold", fontWeight == 2).putInt("fontWeight", fontWeight).putInt("tapmode", tapMode)
+                .putFloat("para", paraSpacing).putInt("indent", indent).putBoolean("minimal", minimal).putBoolean("vertical", vertical).putInt("zh", zhMode).putBoolean("bold", fontWeight == 2).putInt("fontWeight", fontWeight).putInt("tapmode", tapMode)
                 .putInt("bg", bgMode).putString("bgimg", bgImg).putInt("reader_bg_alpha", bgAlpha).commit();
             Store.prefs(this, "home").edit().putString("reader_font_path", fontPath)
                 .putString("reader_font_name", fontName).commit();
@@ -2530,7 +2905,7 @@ public class ReaderActivity extends Activity {
         File f = new File(bgImg);
         if (!f.isFile()) return null;
         android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
-        int w = dm.widthPixels, h = dm.heightPixels;
+        int w = scrW(), h = scrH();
         String key = bgKey(f, w, h);
         synchronized (ReaderActivity.class) {
             if (bgInk != null && !bgInk.isRecycled() && key.equals(bgInkKey)) return bgInk;
@@ -2656,7 +3031,7 @@ public class ReaderActivity extends Activity {
             Bitmap b = bgInk;
             File f = bgImg == null ? null : new File(bgImg);
             android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
-            if (b != null && !b.isRecycled() && f != null && bgKey(f, dm.widthPixels, dm.heightPixels).equals(bgInkKey)) { pageRoot.setBackground(new BgDrawable(b, false, bgAlpha)); return; }
+            if (b != null && !b.isRecycled() && f != null && bgKey(f, scrW(), scrH()).equals(bgInkKey)) { pageRoot.setBackground(new BgDrawable(b, false, bgAlpha)); return; }
             pageRoot.setBackgroundColor(Color.WHITE);
             new Thread(new Runnable() { @Override public void run() {
                 final Bitmap nb = loadBgInk();
@@ -2718,7 +3093,9 @@ public class ReaderActivity extends Activity {
         content.setHyphenationFrequency(android.text.Layout.HYPHENATION_FREQUENCY_NONE);
         content.setIncludeFontPadding(true);
         int m = dp(marginDp);
-        content.setPadding(m, dp(vmarginDp + 2), m, dp(Math.max(20, vmarginDp - 2)));   // 默认 vmarginDp=32 -> 上 34dp 状态栏 / 下 30dp 页脚
+        // 中文一行放整数个字，余下的宽度两边平分，左右边距才对称（#380）。和 geometry() 用同一个算法。
+        int slack = vertical ? 0 : cjkSlack(content.getPaint(), Math.max(200, Math.min(scrW(), availW > 0 ? availW : scrW()) - 2 * m));
+        content.setPadding(m + slack / 2, dp(vmarginDp + 2), m + slack - slack / 2, dp(Math.max(20, vmarginDp - 2)));   // 默认 vmarginDp=32 -> 上 34dp 状态栏 / 下 30dp 页脚
         content.setGravity(align == 1 ? (Gravity.TOP | Gravity.CENTER_HORIZONTAL) : (Gravity.TOP | Gravity.START));
         content.setJustify(align == 2);
         content.invalidate();
@@ -2805,7 +3182,7 @@ public class ReaderActivity extends Activity {
                     android.util.Log.w("VeraHome", "reader: repaginate failed", t);
                     ui.post(new Runnable() { @Override public void run() {
                         if (destroyed || isDestroyed() || isFinishing()) return;
-                        android.widget.Toast.makeText(ReaderActivity.this, "重排失败，请重试", android.widget.Toast.LENGTH_SHORT).show();
+                        android.widget.Toast.makeText(ReaderActivity.this, L.t("重排失败，请重试"), android.widget.Toast.LENGTH_SHORT).show();
                     } });
                     return;
                 }
@@ -2834,6 +3211,51 @@ public class ReaderActivity extends Activity {
         TextView h = Ui.text(this, "排版与字体", 24, true);
         box.addView(h);
         box.addView(Ui.rule(this, 1, Color.BLACK));
+
+        // 一键竖排 / 简繁（群反馈 12-11）
+        box.addView(Ui.text(this, "排版方向", 17, true));
+        LinearLayout dirRow = new LinearLayout(this);
+        dirRow.setOrientation(LinearLayout.HORIZONTAL);
+        final String[] dirL = { "横排", "竖排（从右往左）" };
+        for (int i = 0; i < dirL.length; i++) {
+            final boolean vv = i == 1;
+            dirRow.addView(Ui.button(this, dirL[i], 14, vertical == vv, new View.OnClickListener() {
+                @Override public void onClick(View v) { d.dismiss(); setVertical(vv); }
+            }), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        }
+        box.addView(dirRow);
+        if (vertical) {
+            LinearLayout vfRow = new LinearLayout(this);
+            vfRow.setOrientation(LinearLayout.HORIZONTAL);
+            final String[] vfL = { "左上一页 右下一页", "左下一页（像纸书）" };
+            for (int i = 0; i < vfL.length; i++) {
+                final boolean fv = i == 1;
+                vfRow.addView(Ui.button(this, vfL[i], 14, vflip == fv, new View.OnClickListener() {
+                    @Override public void onClick(View v) { d.dismiss(); setVflip(fv); }
+                }), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+            }
+            box.addView(vfRow);
+        }
+        box.addView(Ui.text(this, "屏幕方向（只转阅读页）", 17, true));
+        LinearLayout landRow = new LinearLayout(this);
+        landRow.setOrientation(LinearLayout.HORIZONTAL);
+        for (int i = 0; i < LAND_L.length; i++) {
+            final int li = i;
+            landRow.addView(Ui.button(this, LAND_L[i], 14, landIndex() == i, new View.OnClickListener() {
+                @Override public void onClick(View v) { d.dismiss(); setLand(li); }
+            }), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        }
+        box.addView(landRow);
+        box.addView(Ui.text(this, "简繁", 17, true));
+        LinearLayout zhRow = new LinearLayout(this);
+        zhRow.setOrientation(LinearLayout.HORIZONTAL);
+        for (int i = 0; i < Zh.LABELS.length; i++) {
+            final int zv = i;
+            zhRow.addView(Ui.button(this, Zh.LABELS[i], 14, zhMode == i, new View.OnClickListener() {
+                @Override public void onClick(View v) { d.dismiss(); setZh(zv); }
+            }), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        }
+        box.addView(zhRow);
 
         // 字体单独一层（点了出列表）：字体多的时候，整张单子不用再上下翻
         LinearLayout fontRow = new LinearLayout(this);
@@ -2958,6 +3380,19 @@ public class ReaderActivity extends Activity {
         alignRow.addView(both, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         box.addView(alignRow);
 
+        // 经典模式也能切全屏（以前只有方块模式的“显示”里有，反馈 #338 #342）
+        box.addView(Ui.text(this, "全屏阅读（不显示页脚的页码 / 进度）", 17, true));
+        LinearLayout minRow = new LinearLayout(this);
+        minRow.setOrientation(LinearLayout.HORIZONTAL);
+        final String[] minL = { "显示页脚", "全屏" };
+        for (int i = 0; i < minL.length; i++) {
+            final boolean mv = i == 1;
+            minRow.addView(Ui.button(this, minL[i], 14, minimal == mv, new View.OnClickListener() {
+                @Override public void onClick(View v) { minimal = mv; saveStyle(); if (footView != null) footView.setVisibility(mv ? View.INVISIBLE : View.VISIBLE); d.dismiss(); }
+            }), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        }
+        box.addView(minRow);
+
         box.addView(Ui.text(this, "点按翻页", 17, true));
         LinearLayout tapRow = new LinearLayout(this);
         tapRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -3005,7 +3440,8 @@ public class ReaderActivity extends Activity {
         d.show();
         w.setGravity(Gravity.BOTTOM);
         w.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
-        w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        // 只占下面一半：上半屏还能看到正文，改字号 / 行距 / 字体时直接看到效果（以前几乎盖满整屏，反馈 #342）。放不下的上下划 / 翻页看
+        w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, Math.max(dp(320), getResources().getDisplayMetrics().heightPixels * 11 / 20));
     }
 
     /** “排版与字体”的第二层：字体列表（当前的选中），选了就换、回到正文。 */
@@ -3066,9 +3502,12 @@ public class ReaderActivity extends Activity {
     /** 正文里显示的那一页文字：chapter[start, end) 去掉页尾空行，按需要加缩进 / 段距。 */
     private CharSequence styled(String chapter, int start, int end) {
         String t = trimEnd(chapter.substring(start, end));
-        if (indent <= 0 && paraSpacing <= 0) return t;
+        boolean inl = InlineImage.has(t, 0, t.length());
+        if (effIndent() <= 0 && paraSpacing <= 0 && !inl) return t;
         float sd = getResources().getDisplayMetrics().scaledDensity;
-        return spans(t, start == 0 || chapter.charAt(start - 1) == '\n', Math.round(indent * textSize * sd), Math.round(paraSpacing * textSize * sd));
+        CharSequence cs = spans(t, start == 0 || chapter.charAt(start - 1) == '\n', Math.round(effIndent() * textSize * sd), Math.round(paraSpacing * textSize * sd));
+        if (inl && !vertical) { Geometry g = geometry(); InlineImage.attach((android.text.Spannable) cs, chapter, start, inlStore, g.tp.getTextSize(), g.w, g.h); }
+        return cs;
     }
 
     // ------------------------------------------------------------------ 方块风格：顶栏、底部六个按钮、设置单
@@ -3112,7 +3551,44 @@ public class ReaderActivity extends Activity {
         sheetBox.setVisibility(View.GONE);
         LinearLayout.LayoutParams sp = Blocks.match();
         sp.leftMargin = dp(12); sp.rightMargin = dp(12); sp.bottomMargin = dp(8);
-        bottom.addView(sheetBox, sp);
+        // 设置单太长时（竖排多一行等）不能盖满全屏、挡住工具栏：限高，超出的部分上下划翻页（#281）
+        sheetFixed = new LinearLayout(this);
+        sheetFixed.setOrientation(LinearLayout.VERTICAL);
+        sheetFixed.setBackground(Blocks.frame(this));
+        sheetFixed.setPadding(dp(12), dp(8), dp(12) + Blocks.shade(this), dp(8) + Blocks.shade(this));
+        sheetFixed.setVisibility(View.GONE);
+        LinearLayout.LayoutParams fp = Blocks.match();
+        fp.leftMargin = dp(12); fp.rightMargin = dp(12); fp.bottomMargin = dp(4);
+        bottom.addView(sheetFixed, fp);
+        PageScrollView sheetScroll = new PageScrollView(this) {
+            @Override protected void onMeasure(int wm, int hm) {
+                int cap = Math.max(dp(200), (int) (scrH() * 0.62f));
+                if (sheetFixed != null && sheetFixed.getVisibility() == View.VISIBLE) {
+                    sheetFixed.measure(wm, View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+                    cap = Math.max(dp(160), cap - sheetFixed.getMeasuredHeight() - dp(4));
+                }
+                int hs = View.MeasureSpec.getSize(hm);
+                if (View.MeasureSpec.getMode(hm) == View.MeasureSpec.UNSPECIFIED || hs > cap) hm = View.MeasureSpec.makeMeasureSpec(cap, View.MeasureSpec.AT_MOST);
+                super.onMeasure(wm, hm);
+            }
+            // 放不下时右边画一条常驻滚动条（#296：半屏菜单看不出下面 / 上面还有，要有滑动条）
+            private final Paint bar = new Paint();
+            @Override public void draw(Canvas c) {
+                super.draw(c);
+                View ch = getChildCount() > 0 ? getChildAt(0) : null;
+                int vh = getHeight(), th = ch == null ? 0 : ch.getHeight();
+                if (ch == null || th <= vh + dp(2)) return;
+                float x = getWidth() - dp(7) - Blocks.shade(ReaderActivity.this), top = getScrollY() + dp(10), len = vh - dp(20);
+                float thumb = Math.max(dp(24), len * vh / th), at = top + (len - thumb) * getScrollY() / Math.max(1, th - vh);
+                bar.setColor(0xFF000000); bar.setStrokeWidth(dp(1)); c.drawLine(x, top, x, top + len, bar);
+                bar.setStrokeWidth(dp(4)); c.drawLine(x, at, x, at + thumb, bar);
+            }
+        };
+        sheetScroll.addView(sheetBox, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        sheetScrollV = sheetScroll;
+        sheetScroll.noTailPad = true;
+        sheetScroll.setVisibility(View.GONE);
+        bottom.addView(sheetScroll, sp);
         LinearLayout bar = new LinearLayout(this);
         bar.setOrientation(LinearLayout.VERTICAL);
         bar.setBackgroundColor(Color.WHITE);
@@ -3167,7 +3643,7 @@ public class ReaderActivity extends Activity {
         bb.noPercent();
         bb.setValue(3);
         card.addView(bb, Blocks.match());
-        FrameLayout.LayoutParams cp = new FrameLayout.LayoutParams((int) (getResources().getDisplayMetrics().widthPixels * 0.72), ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER);
+        FrameLayout.LayoutParams cp = new FrameLayout.LayoutParams((int) (scrW() * 0.72), ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER);
         openCard = card;
         pageView.addView(card, cp);
     }
@@ -3197,7 +3673,8 @@ public class ReaderActivity extends Activity {
         sheetOpen = i;
         for (int k = 0; k < toolMarks.length; k++) toolMarks[k].setBackgroundColor(k == i ? Color.BLACK : Color.WHITE);
         sheetBox.removeAllViews();
-        if (i < 0) { sheetBox.setVisibility(View.GONE); return; }
+        if (sheetFixed != null) { sheetFixed.removeAllViews(); sheetFixed.setVisibility(View.GONE); }
+        if (i < 0) { sheetBox.setVisibility(View.GONE); if (sheetScrollV != null) sheetScrollV.setVisibility(View.GONE); return; }
         switch (i) {
         case 0: sheetToc(-1); break;
         case 1: sheetFont(); break;
@@ -3207,6 +3684,7 @@ public class ReaderActivity extends Activity {
         default: sheetSystem(); break;
         }
         sheetBox.setVisibility(View.VISIBLE);
+        if (sheetScrollV != null) { sheetScrollV.setVisibility(View.VISIBLE); sheetScrollV.scrollTo(0, 0); }
     }
 
     private void sheetHead(String en, String zh) {
@@ -3431,14 +3909,31 @@ public class ReaderActivity extends Activity {
     /** 排版：行距、段距、左右边距、首行缩进、对齐。每改一项整本按字符位置重新分页，停在同一段字上。 */
     private void sheetLayout() {
         sheetHead("Layout", "排版");
-        // 常用的三档：一点就换（行距 + 段距 + 边距一起）
+        // 标题和常用三档固定在上面，下面的细项单独上下翻（#301）
+        if (sheetFixed != null) {
+            View head = sheetBox.getChildAt(sheetBox.getChildCount() - 1);
+            sheetBox.removeView(head);
+            sheetFixed.addView(head);
+            sheetFixed.setVisibility(View.VISIBLE);
+        }
+        final LinearLayout fixedBox = sheetFixed != null ? sheetFixed : sheetBox;
+        // 常用的三档放最上面（#297）：一点就换（行距 + 段距 + 边距一起）
         final float[][] preset = { { 1.2f, 0.25f, 16 }, { 1.35f, 0.35f, 24 }, { 1.6f, 0.5f, 30 } };
         int ps = -1;
         for (int i = 0; i < 3; i++) if (Math.abs(lineSpacing - preset[i][0]) < 0.01f && Math.abs(paraSpacing - preset[i][1]) < 0.01f && marginDp == (int) preset[i][2]) ps = i;
-        sheetBox.addView(new Blocks.SegBar(this, new String[] { "紧凑", "标准", "宽松" }, ps, new Blocks.SegBar.Listener() { @Override public void onPick(int i) {
+        fixedBox.addView(new Blocks.SegBar(this, new String[] { "紧凑", "标准", "宽松" }, ps, new Blocks.SegBar.Listener() { @Override public void onPick(int i) {
             lineSpacing = preset[i][0]; paraSpacing = preset[i][1]; marginDp = (int) preset[i][2];
             saveStyle(); if (footView != null) footView.setPadding(dp(marginDp), 0, dp(marginDp), dp(6)); rebuildKeepPosition(); openSheet(2);
         } }), Blocks.gap(this, 2));
+        // 一键竖排 / 简繁（群反馈 12-11）
+        sheetRow("排版方向", "Direction", new Blocks.Stepper(this, new String[] { "横排", "竖排" }, vertical ? 1 : 0, new Blocks.Stepper.Listener() {
+            @Override public void onStep(int i) { setVertical(i == 1); openSheet(2); } }));
+        sheetRow("屏幕方向", "Orientation", new Blocks.Stepper(this, LAND_L, landIndex(), new Blocks.Stepper.Listener() {
+            @Override public void onStep(int i) { setLand(i); } }));
+        if (vertical) sheetRow("竖排翻页", "Vertical taps", new Blocks.Stepper(this, new String[] { "左上一页 右下一页", "左下一页（像纸书）" }, vflip ? 1 : 0, new Blocks.Stepper.Listener() {
+            @Override public void onStep(int i) { setVflip(i == 1); } }));
+        sheetRow("简繁", "Chinese script", new Blocks.Stepper(this, Zh.LABELS, zhMode, new Blocks.Stepper.Listener() {
+            @Override public void onStep(int i) { setZh(i); } }));
         String[] lineL = new String[LINE_V.length];
         for (int i = 0; i < lineL.length; i++) lineL[i] = String.format(Locale.US, "%.2f", LINE_V[i]).replaceAll("0$", "") + " 倍";
         sheetRow("行距", "Line height", new Blocks.Stepper(this, lineL, nearest(LINE_V, lineSpacing), new Blocks.Stepper.Listener() {
@@ -3455,10 +3950,13 @@ public class ReaderActivity extends Activity {
         for (int i = 0; i < vmL.length; i++) { vmL[i] = VMARGIN_V[i] + " dp"; if (Math.abs(VMARGIN_V[i] - vmarginDp) < Math.abs(VMARGIN_V[vmi] - vmarginDp)) vmi = i; }
         sheetRow("上下边距", "Vertical margin", new Blocks.Stepper(this, vmL, vmi, new Blocks.Stepper.Listener() {
             @Override public void onStep(int i) { vmarginDp = VMARGIN_V[i]; saveStyle(); rebuildKeepPosition(); } }));
-        sheetRow("首行缩进", "First-line indent", new Blocks.Stepper(this, new String[] { "无", "1 字", "2 字" }, Math.max(0, Math.min(2, indent)), new Blocks.Stepper.Listener() {
+        if (!vertical) sheetRow("首行缩进", "First-line indent", new Blocks.Stepper(this, new String[] { "无", "1 字", "2 字" }, Math.max(0, Math.min(2, indent)), new Blocks.Stepper.Listener() {
             @Override public void onStep(int i) { indent = i; saveStyle(); rebuildKeepPosition(); } }));
         sheetRow("对齐", "Alignment", new Blocks.Stepper(this, new String[] { "左对齐", "居中", "两端对齐" }, Math.max(0, Math.min(2, align)), new Blocks.Stepper.Listener() {
             @Override public void onStep(int i) { align = i; saveStyle(); rebuildKeepPosition(); } }).wrap());
+        // #330：划线和高亮分开——喜欢不显眼的只要下划线，喜欢显眼的只要灰底
+        sheetRow("划线样式", "Highlight style", new Blocks.Stepper(this, new String[] { "底色加下划线", "只要下划线", "只要底色" }, JustifiedText.hlStyle, new Blocks.Stepper.Listener() {
+            @Override public void onStep(int i) { JustifiedText.hlStyle = i; try { prefs().edit().putInt("hlstyle", i).commit(); } catch (Throwable ignored) { } content.invalidate(); } }).wrap());
     }
 
     /** 显示：刷新档位（宿主的 KFB_SMOOTH，整个系统一起）、全刷周期（KFB_FLASH）、极简全屏（不要页脚）。 */
@@ -3524,6 +4022,39 @@ public class ReaderActivity extends Activity {
             }
             sheetBox.addView(row, Blocks.gap(this, r == 0 ? 2 : 8));
         }
+        // 看书时直接收进书单（#255：以前要退回书库长按才能放）
+        if (path != null && path.length() > 0) sheetBox.addView(Blocks.button(this, "放进书单…", false, new View.OnClickListener() {
+            @Override public void onClick(View v) { shelfDialog(); } }), Blocks.gap(this, 8));
+    }
+
+    /** 这本书在哪些书单里：点一个加入 / 移出；最后一项新建书单并放进去（和书库长按的“放进书单”一样）。 */
+    private void shelfDialog() {
+        final List<String> names = Lib.shelves(this);
+        String[] items = new String[names.size() + 1];
+        for (int i = 0; i < names.size(); i++) items[i] = (Lib.shelfBooks(this, names.get(i)).contains(path) ? "✓  " : "　  ") + names.get(i);
+        items[names.size()] = "＋ 新建书单";
+        String t = bookTitle.length() > 0 ? bookTitle : new File(path).getName();
+        new VeraDialog.Builder(this).title("《" + t + "》放进书单").items(items, new VeraDialog.OnPick() {
+            @Override public void onPick(int which) {
+                if (which < names.size()) {
+                    String n = names.get(which);
+                    boolean in = !Lib.shelfBooks(ReaderActivity.this, n).contains(path);
+                    Lib.setInShelf(ReaderActivity.this, n, path, in);
+                    VeraToast.show(ReaderActivity.this, (in ? "已放进书单「" : "已移出书单「") + n + "」");
+                    return;
+                }
+                final android.widget.EditText in = Ui.editText(ReaderActivity.this);
+                in.setSingleLine(true);
+                in.setHint(L.t("书单名，比如：想读、科幻、工作"));
+                new VeraDialog.Builder(ReaderActivity.this).title("新建书单").view(in).negative("取消", null)
+                    .positive("建立", new Runnable() { @Override public void run() {
+                        String n = String.valueOf(in.getText()).trim();
+                        if (!Lib.createShelf(ReaderActivity.this, n)) { VeraToast.show(ReaderActivity.this, n.length() == 0 ? "名字不能为空" : "已有同名书单或名字太长（最多 20 字）"); return; }
+                        Lib.setInShelf(ReaderActivity.this, n, path, true);
+                        VeraToast.show(ReaderActivity.this, "已建立书单「" + n + "」并放进这本书");
+                    } }).show();
+            }
+        }).negative("关闭", null).show();
     }
 
     private int dp(int v) { return Ui.dp(this, v); }

@@ -1,22 +1,104 @@
 {
   "items": [
     {
-      "name": "VeraDroid 完整版管理",
+      "name": "VeraDroid 完整版管理 / VeraDroid Manager",
       "priority": 1,
       "items": [
-        { "name": "查看当前状态", "priority": 1, "action": "/bin/sh", "params": "/mnt/us/extensions/veradroid-manager/bin/veradroid-manager.sh --status", "exitmenu": true },
-        { "name": "检查有没有新版本", "priority": 2, "action": "/bin/sh", "params": "/mnt/us/extensions/veradroid-manager/bin/veradroid-manager.sh --check-update", "exitmenu": true },
-        { "name": "在线更新（保留设置和书）", "priority": 3, "action": "/bin/sh", "params": "/mnt/us/extensions/veradroid-manager/bin/veradroid-manager.sh --update", "exitmenu": true },
-        { "name": "一键修复（Wi-Fi、锁屏、残留文件等）", "priority": 4, "action": "/bin/sh", "params": "/mnt/us/extensions/veradroid-manager/bin/veradroid-manager.sh --optimize", "exitmenu": true },
-        { "name": "生成诊断报告", "priority": 5, "action": "/bin/sh", "params": "/mnt/us/extensions/veradroid-manager/bin/veradroid-manager.sh --diagnose", "exitmenu": true },
-        { "name": "上传诊断日志（拿到编号发给我们）", "priority": 6, "action": "/bin/sh", "params": "/mnt/us/extensions/veradroid-manager/bin/veradroid-manager.sh --upload-log", "exitmenu": true },
         {
-          "name": "高级（安装 / 重装 / 卸载）",
+          "name": "查看当前状态 / Status",
+          "priority": 1,
+          "action": "/bin/sh",
+          "params": "/mnt/us/extensions/veradroid-manager/bin/veradroid-manager.sh --status",
+          "exitmenu": true
+        },
+        {
+          "name": "启动 VeraDroid / Start VeraDroid",
+          "priority": 2,
+          "action": "/bin/sh",
+          "params": "/mnt/us/extensions/veradroid-manager/bin/veradroid-manager.sh --start",
+          "exitmenu": true
+        },
+        {
+          "name": "停止 VeraDroid（回到 Kindle，最省电） / Stop VeraDroid",
+          "priority": 3,
+          "action": "/bin/sh",
+          "params": "/mnt/us/extensions/veradroid-manager/bin/veradroid-manager.sh --stop",
+          "exitmenu": true
+        },
+        {
+          "name": "检查有没有新版本 / Check for updates",
+          "priority": 4,
+          "action": "/bin/sh",
+          "params": "/mnt/us/extensions/veradroid-manager/bin/veradroid-manager.sh --check-update",
+          "exitmenu": true
+        },
+        {
+          "name": "在线更新（保留书和设置） / Update online",
+          "priority": 5,
+          "action": "/bin/sh",
+          "params": "/mnt/us/extensions/veradroid-manager/bin/veradroid-manager.sh --update",
+          "exitmenu": true
+        },
+        {
+          "name": "回到上一版（点两次） / Roll back (tap twice)",
+          "priority": 6,
+          "action": "/bin/sh",
+          "params": "/mnt/us/extensions/veradroid-manager/bin/veradroid-manager.sh --rollback",
+          "exitmenu": true
+        },
+        {
+          "name": "一键修复（Wi-Fi、锁屏、残留文件等） / Quick fix",
           "priority": 7,
+          "action": "/bin/sh",
+          "params": "/mnt/us/extensions/veradroid-manager/bin/veradroid-manager.sh --optimize",
+          "exitmenu": true
+        },
+        {
+          "name": "上传诊断日志（拿到编号发给我们） / Upload diagnostic log",
+          "priority": 8,
+          "action": "/bin/sh",
+          "params": "/mnt/us/extensions/veradroid-manager/bin/veradroid-manager.sh --upload-log",
+          "exitmenu": true
+        },
+        {
+          "name": "只生成诊断报告（不上传） / Diagnose only",
+          "priority": 9,
+          "action": "/bin/sh",
+          "params": "/mnt/us/extensions/veradroid-manager/bin/veradroid-manager.sh --diagnose",
+          "exitmenu": true
+        },
+        {
+          "name": "高级（安装 / 重装 / 卸载） / Advanced",
+          "priority": 10,
           "items": [
-            { "name": "安装 VeraDroid（保留数据）", "priority": 1, "action": "/bin/sh", "params": "/mnt/us/extensions/veradroid-manager/bin/veradroid-manager.sh --install", "exitmenu": true },
-            { "name": "完整重装（清空旧系统镜像）", "priority": 2, "action": "/bin/sh", "params": "/mnt/us/extensions/veradroid-manager/bin/veradroid-manager.sh --clean-install", "exitmenu": true },
-            { "name": "卸载 VeraDroid（书会保留）", "priority": 3, "action": "/bin/sh", "params": "/mnt/us/extensions/veradroid-manager/bin/veradroid-manager.sh --uninstall", "exitmenu": true }
+            {
+              "name": "安装 VeraDroid（保留数据） / Install VeraDroid",
+              "priority": 1,
+              "action": "/bin/sh",
+              "params": "/mnt/us/extensions/veradroid-manager/bin/veradroid-manager.sh --install",
+              "exitmenu": true
+            },
+            {
+              "name": "完整重装（清空 Android 应用和数据，点两次） / Clean reinstall (tap twice)",
+              "priority": 2,
+              "action": "/bin/sh",
+              "params": "/mnt/us/extensions/veradroid-manager/bin/veradroid-manager.sh --clean-install",
+              "exitmenu": true
+            },
+            {
+              "name": "卸载 VeraDroid（书会保留，点两次） / Uninstall (tap twice)",
+              "priority": 3,
+              "action": "/bin/sh",
+              "params": "/mnt/us/extensions/veradroid-manager/bin/veradroid-manager.sh --uninstall",
+              "exitmenu": true
+            },
+            {
+              "name": "彻底卸载（书、账号、设置全删，点两次） / Uninstall everything (tap twice)",
+              "priority": 4,
+              "action": "/bin/sh",
+              "params": "/mnt/us/extensions/veradroid-manager/bin/veradroid-manager.sh --uninstall-all",
+              "exitmenu": true
+            }
           ]
         }
       ]

@@ -264,12 +264,12 @@ final class LockScreen {
                 long w = waitMs(c);
                 H.removeCallbacks(render[0]);
                 if (w > 0) {
-                    msg.setText("已连续输错 " + fails(c) + " 次，请 " + waitText(w) + "后再试");
+                    msg.setText(L.t("已连续输错 " + fails(c) + " 次，请 " + waitText(w) + "后再试"));
                     // 不倒计时（墨水屏上每秒刷一次不值得）：到点只改一次字
                     H.postDelayed(render[0], w + 100);
                 } else {
                     int f = fails(c);
-                    msg.setText(f > 0 ? "密码不对（已错 " + f + " 次，连续错 " + TRIES + " 次起要等，越错等得越久）" : "忘了密码：见“设置 - 设备与更新 - 锁屏密码”里的说明");
+                    msg.setText(L.t(f > 0 ? "密码不对（已错 " + f + " 次，连续错 " + TRIES + " 次起要等，越错等得越久）" : "忘了密码：见“设置 - 设备与更新 - 锁屏密码”里的说明"));
                 }
             }
         };

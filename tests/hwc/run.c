@@ -2,7 +2,9 @@
  * KFB_DIR = a temp directory) fed with SurfaceFlinger-like frames; checks which page each frame lands on and what the
  * bridge is told on epd.fifo.
  *   run <dir> ok     the bridge created fb2.ok: a dialog frame goes to page 2, the frame after it back to page 0 / 1
- *   run <dir> nofb2  no fb2.ok (a bridge that does not know page 2): dialog frames are GLES frames, "P 2" never sent */
+ *   run <dir> nofb2  no fb2.ok (a bridge that does not know page 2): dialog frames are GLES frames, "P 2" never sent
+ *   run <dir> lock   fb.lock (the bridge's read lock, see LOCK_* in hwc_kindle.c): a GLES frame holds it from prepare()
+ *                    to set(), waits for a reading bridge at most LOCK_WAIT_MS and takes over a stale word */
 #include "hwc_kindle.c"
 #include <assert.h>
 
@@ -65,6 +67,40 @@ static const char *frame(hwc_composer_device_1_t *dev, int dialog, int fbpage, i
     return said;
 }
 
+static int lock_test(hwc_composer_device_1_t *dev)
+{
+    struct ctx *c = (struct ctx *)dev;
+    int ovl;
+    frame(dev, 0, 0, &ovl);                          /* first prepare() maps fb.lock */
+    CHECK(c->lk != NULL, "fb.lock not mapped");
+    if (!c->lk) return 1;
+    volatile uint32_t *lk = c->lk;
+    uint32_t s0 = lk[LK_WSEQ];
+    frame(dev, 1, 1, &ovl);                          /* no fb2.ok: a dialog frame is a GLES frame */
+    CHECK(!ovl && lk[LK_STATE] == LOCK_FREE && lk[LK_WSEQ] == s0 + 1, "GLES frame: overlay %d state %u seq %u->%u (want free, +1)", ovl, lk[LK_STATE], s0, lk[LK_WSEQ]);
+    /* a reader in the middle of a page: prepare() waits, then draws anyway and counts it */
+    lk[LK_STATE] = LOCK_READER; lk[LK_SINCE] = (uint32_t)(now_ns() / 1000000LL);
+    long long t0 = now_ns();
+    frame(dev, 1, 0, &ovl);
+    long long ms = (now_ns() - t0) / 1000000LL;
+    CHECK(ms >= LOCK_WAIT_MS - 5 && ms < LOCK_WAIT_MS + 100 && c->n_locktimeout == 1 && lk[LK_STATE] == LOCK_READER,
+          "busy reader: waited %lld ms, timeouts %lu, state %u (want ~%d ms, 1, reader kept)", ms, c->n_locktimeout, lk[LK_STATE], LOCK_WAIT_MS);
+    /* a reader that died holding it: taken over at once */
+    lk[LK_SINCE] = (uint32_t)(now_ns() / 1000000LL) - 5000;
+    t0 = now_ns();
+    frame(dev, 1, 1, &ovl);
+    ms = (now_ns() - t0) / 1000000LL;
+    CHECK(ms < 20 && lk[LK_STATE] == LOCK_FREE && c->n_locktimeout == 1, "stale reader: %lld ms, state %u", ms, lk[LK_STATE]);
+    /* overlay frames hold it while they write and give it back */
+    s0 = lk[LK_WSEQ];
+    for (int i = 0; i < TW * TH; i++) app_px[i] = 0xff223344u;
+    frame(dev, 0, 0, &ovl);
+    CHECK(ovl && lk[LK_STATE] == LOCK_FREE && lk[LK_WSEQ] == s0 + 1 && !c->locked, "overlay frame: state %u seq +%u", lk[LK_STATE], lk[LK_WSEQ] - s0);
+    char d[1024]; dev->dump(dev, d, sizeof(d)); printf("%s", d);
+    printf("fb.lock: %s\n", fails ? "FAILED" : "ok");
+    return fails != 0;
+}
+
 int main(int argc, char **argv)
 {
     const char *dir = argv[1]; int ok = !strcmp(argv[2], "ok");
@@ -82,6 +118,7 @@ int main(int argc, char **argv)
     if (!hd) return 1;
     hwc_composer_device_1_t *dev = (hwc_composer_device_1_t *)hd;
     struct ctx *c = (struct ctx *)dev;
+    if (!strcmp(argv[2], "lock")) return lock_test(dev);
     int ovl;
     const char *s = frame(dev, 0, 0, &ovl);
     CHECK(ovl && !strncmp(s, "P 0", 3), "app frame: overlay %d, said '%s'", ovl, s);

@@ -29,6 +29,7 @@ class CoverView extends View {
 
     CoverView(Context c, Lib.Book b, Bitmap bm, boolean badge) {
         super(c);
+        if (Deco.sCtx == null) Deco.sCtx = c.getApplicationContext();
         book = b;
         bitmap = bm;
         this.badge = badge;
@@ -42,6 +43,15 @@ class CoverView extends View {
     @Override protected void onDraw(Canvas c) {
         int w = getWidth(), h = getHeight();
         if (w <= 0 || h <= 0) return;
+        // 方块风格是圆角框：封面也按圆角裁掉四个角，边框画成圆角（#271：方角封面盖住了外框的圆角）
+        boolean round = Blocks.on(getContext()) && !(getParent() instanceof Blocks.RoundBox);
+        float rad = round ? Math.min(Blocks.radius(getContext()), Math.min(w, h) / 6f) : 0;
+        int saved = -1;
+        if (round) {
+            android.graphics.Path clip = new android.graphics.Path();
+            clip.addRoundRect(new android.graphics.RectF(0, 0, w, h), rad, rad, android.graphics.Path.Direction.CW);
+            saved = c.save(); c.clipPath(clip);
+        }
         if (hasBitmap()) {
             // 居中裁切到格子的比例
             int bw = bitmap.getWidth(), bh = bitmap.getHeight();
@@ -57,11 +67,15 @@ class CoverView extends View {
             text.setColor(Color.BLACK);
             text.setTextAlign(Paint.Align.LEFT);
         }
-        paint.setStyle(Paint.Style.STROKE);
-        paint.setColor(Color.BLACK);
-        paint.setStrokeWidth(hasBitmap() ? 1 : 2);
-        float half = hasBitmap() ? 0.5f : 1f;
-        c.drawRect(half, half, w - half, h - half, paint);
+        // 第十三轮：外面已经套了 RoundBox（它自己画一圈细框、按圆角裁）就不再画第二道框——以前一本书两圈线，看着像双线框
+        if (!(getParent() instanceof Blocks.RoundBox)) {
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setColor(Color.BLACK);
+            paint.setStrokeWidth(hasBitmap() ? 1 : 2);
+            float half = hasBitmap() ? 0.5f : 1f;
+            if (round) c.drawRoundRect(new android.graphics.RectF(half, half, w - half, h - half), rad, rad, paint);
+            else c.drawRect(half, half, w - half, h - half, paint);
+        }
         if (badge && (book.percent > 0 || book.lastRead > 1)) {
             String s = book.percent >= 100 ? "已读" : book.percent + "%";
             float bs = Math.max(20f, w / 11f);   // 小封面上也要看得清
@@ -75,5 +89,6 @@ class CoverView extends View {
             text.setColor(Color.BLACK);
         }
         paint.setStyle(Paint.Style.FILL);
+        if (saved >= 0) c.restoreToCount(saved);
     }
 }

@@ -105,12 +105,17 @@ wd_hold() {
     [ -d $FZ/wd ] && return 0
     case "$(cat $FZ/freezer.state 2>/dev/null)" in FROZEN|FREEZING) ;; *) return 0 ;; esac
     # 一次 grep 找出来（以前每个进程、system_server 的每个线程各起一个 cat：100 多个线程，模拟器上要 1.5 秒，都算在解冻里）
+    # 上次找到的（性能：全量查找在模拟器上要 0.6 秒）：pid / tid 还是 system_server / watchdog 就直接用
+    ss=; wt=; read -r ss wt < $W/wd.cache 2>/dev/null
+    if [ -z "$wt" ] || [ "$(cat /proc/$ss/comm 2>/dev/null)" != system_server ] || [ "$(cat /proc/$ss/task/$wt/comm 2>/dev/null)" != watchdog ]; then
     ss=$(sed 's#^#/proc/#; s#$#/comm#' $FZ/cgroup.procs 2>/dev/null | xargs grep -lx system_server 2>/dev/null | head -n 1)
     ss=${ss#/proc/}; ss=${ss%/comm}
     [ -n "$ss" ] || return 0
     wt=$(grep -lx watchdog /proc/$ss/task/*/comm 2>/dev/null | head -n 1)
     wt=${wt%/comm}; wt=${wt##*/}
     [ -n "$wt" ] || return 0
+    echo "$ss $wt" > $W/wd.cache 2>/dev/null
+    fi
     mkdir $FZ/wd 2>/dev/null || return 0
     if echo FROZEN > $FZ/wd/freezer.state 2>/dev/null && echo $wt > $FZ/wd/tasks 2>/dev/null; then
         t "thaw: system_server watchdog thread $wt held 4s"

@@ -34,6 +34,21 @@ public class HostService extends Service {
 
     @Override public int onStartCommand(Intent i, int flags, int startId) { return START_STICKY; }
 
+    /**
+     * 宿主醒来后写 ctl/woke（睡了几分钟，sleep.sh）。睡了 3 分钟以上、前台是第三方应用：碰它一下，
+     * 让它像切回前台一样去同步（ResumeNudgeActivity，FB-322 微信读书醒来不同步手机上的进度）。
+     */
+    private void wakeNudge(File f) {
+        if (!isRootRegularFile(f)) return;
+        int min = 0;
+        try { min = Integer.parseInt(String.valueOf(SysUpdate.readLine(f.getPath())).trim()); } catch (Throwable ignored) { }
+        if (min < 3) return;
+        String fg = Cleaner.foregroundApp(this);
+        if (fg == null) return;
+        android.util.Log.i("VeraHome", "woke after " + min + " min, nudging " + fg + " back to the foreground");
+        startActivity(new Intent(this, ResumeNudgeActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_NO_ANIMATION));
+    }
+
     @Override public void onCreate() {
         super.onCreate();
         appCtx = getApplicationContext();
@@ -75,6 +90,7 @@ public class HostService extends Service {
             // 避免 512MB 机型 LMK 杀掉桌面后 START_STICKY 重建在阅读中途误弹锁屏。
             handle("lock.reset");
             CompileLock.sync(HostService.this);   // 桌面进程重启时宿主正在锁屏编译
+            if (new File(HostLink.CTL + "topgap").exists() && isRootRegularFile(new File(HostLink.CTL + "topgap"))) TopGap.sync(HostService.this);   // 桌面进程重启时前台应用正让着顶部
             if (lockReq || !LockScreen.isUnlocked(HostService.this)) LockScreen.show(HostService.this);
             else if (panelReq && !LockScreen.showing()) Panel.open(HostService.this);
         } });
@@ -112,7 +128,7 @@ public class HostService extends Service {
     private final Runnable fgCheck15 = new Runnable() { @Override public void run() { writeForeground(); } };
     // 兜底：任务栈通知在模拟器上会漏（连开三个应用，有的那次一次通知都没收到，后台保留应用就没动作）。
     // 每 30 秒看一眼栈顶（一次 getRunningTasks(1)，没变就什么都不做），减少离线阅读时的跨进程唤醒。
-    private final Runnable fgPoll = new Runnable() { @Override public void run() { writeForeground(); handler.postDelayed(this, 30000); } };
+    private final Runnable fgPoll = new Runnable() { @Override public void run() { writeForeground(); LightSchedule.tick(HostService.this, false); handler.postDelayed(this, 30000); } };
     private static volatile HostService activeService;
     private static ITaskStackListener taskStackListener;
     private static boolean taskStackRegistered;
@@ -186,7 +202,10 @@ public class HostService extends Service {
         }
         // 每个应用的显示设置（宿主 appprof.sh）：前台应用变了告诉宿主。我们自己盖在应用上面的页面（面板、设置、显示设置……）
         // 不算换应用：底下那个应用的设置照旧。换到别的应用（不是桌面）时，显示桥替它挡住纯色的启动窗口（冷启动的白屏 / 黑屏）。
-        String prof = pkg.length() == 0 ? null : !pkg.equals(getPackageName()) ? pkg : AppFont.overlay(cls) ? null : "home";
+        // 自带阅读器（本地书库）单独算一个“应用”（#398）：以前和桌面一起算 home，宿主给桌面一律关翻页动画、停翻页计数，
+        // 在书库里开动画没效果（去趟微信读书回来才有），“每 N 页全刷”也不算；应用优化里也能单独给它设参数
+        String prof = pkg.length() == 0 ? null : !pkg.equals(getPackageName()) ? pkg : AppFont.overlay(cls) ? null
+            : cls.equals(ReaderActivity.class.getName()) ? AppProf.READER : "home";
         if (prof != null && !prof.equals(profPkg)) {
             if (AppProf.host()) {
                 if (!prof.equals("home") && !prof.equals(launchedPkg)) HostLink.epd("LAUNCH " + AppProf.LAUNCH_MS);
@@ -196,7 +215,9 @@ public class HostService extends Service {
             profPkg = prof;
         }
         Stats.onForeground(this, pkg, cls);
-        StatusBarService.onForeground(this, pkg);
+        Kids.onForeground(this, pkg);   // 儿童模式：不允许的应用 / 超时 / 睡前就盖一层说明
+        BootResume.noteForeground(this, pkg);
+        StatusBarService.onForeground(this, pkg, cls);
         if (pkg.equals(lastFg)) return;
         Cleaner.onForeground(this, pkg);   // 后台保留应用：用户应用到了前台，3 秒后按设置清掉多出来的
         try {
@@ -323,10 +344,28 @@ public class HostService extends Service {
         }
     }
 
+    /** 上一次提醒低电量时的档位（15 / 5）；插上电或电量回到 20% 以上清零（FB-314：增加电量过低提示） */
+    private int lowBattWarned = 101;
+
+    private void lowBattCheck() {
+        int[] hb = HostLink.hostBattery();
+        if (hb == null || hb[0] < 0) return;
+        int p = hb[0];
+        if (hb[1] == 1 || p >= 20) { lowBattWarned = 101; return; }
+        int step = p <= 5 ? 5 : p <= 15 ? 15 : 101;
+        if (step >= lowBattWarned || step == 101) return;
+        lowBattWarned = step;
+        VeraToast.show(this, step == 5 ? "电量只剩 " + p + "%，马上就要关机了，请现在充电" : "电量只剩 " + p + "%，请尽快充电");
+    }
+
     private void handle(String name) {
         if ("sleep".equals(name)) { Stats.flushForeground(this); return; }
+        if ("woke".equals(name)) { wakeNudge(new File(HostLink.CTL + name)); LightSchedule.tick(this, true); return; }
+        if ("batt".equals(name) || "status".equals(name)) { lowBattCheck(); return; }
         // 微信读书预编译锁（宿主 compile.sh 的 COMPILE_LOCK）：文件到了就盖上，之后 CompileLock 自己每 5 秒看文件还在不在
         if ("compile.lockui".equals(name)) { if (isRootRegularFile(new File(HostLink.CTL + name))) CompileLock.sync(this); return; }
+        // 顶部留白（宿主 appprof.sh 让出屏幕顶上一截时写像素数，0 = 复原）：那一截盖白条（TopGap）
+        if ("topgap".equals(name)) { if (isRootRegularFile(new File(HostLink.CTL + name))) TopGap.sync(this); return; }
         boolean isHostCtl = name.equals("app") || name.equals("storage.notice")
                 || (name.startsWith("notice.") && !name.endsWith(".tmp"))
                 || name.equals("usb.ask") || name.equals("usb.gone")
@@ -394,11 +433,14 @@ public class HostService extends Service {
             Perf.begin();   // 宿主手势到达：从这里算面板 / 切换器打开用了多久
             String act = name.substring(4);
             if (act.equals("lock")) { LockScreen.show(this); return; }
+            if (act.equals("portal")) { if (PortalActivity.url() != null && !LockScreen.showing()) start(PortalActivity.class); return; }
+            if (act.equals("touchlock")) { VeraToast.show(this, "触摸锁着：按电源键休眠、再按一下唤醒就解开（翻页键照常能用）"); return; }
             if (LockScreen.showing()) return;   // 锁着时不让手势打开面板 / 切换应用 / 回桌面（回 Kindle 由宿主自己做，不经过这里）
             if (act.equals("panel")) { if (Panel.isOpen()) Panel.close(); else Panel.open(this); }
             else if (Panel.isOpen() && act.equals("back")) Panel.close();
             else if (act.equals("switch")) { Panel.close(); start(SwitcherActivity.class); }
             else if (act.equals("appopt")) appOpt();
+            else if (act.equals("stats")) { Panel.close(); start(ReceiptActivity.class); }
             else if (act.equals("home")) { Panel.close(); goHome(false); }
             else if (act.equals("back")) key(KeyEvent.KEYCODE_BACK);
             else if (act.equals("screenshot")) {
@@ -420,7 +462,7 @@ public class HostService extends Service {
                 String op = a[2].equals("grow") ? "扩大" : a[2].equals("shrink") ? "缩小" : "调整";
                 if (a[1].equals("ok")) return "存储空间已" + op + "到 " + StorageActivity.size(Integer.parseInt(a[4]));
                 if (a[1].equals("rolledback")) return "存储空间" + op + "被中断，已恢复原样，数据没有变化";
-                return "存储空间没有" + op + "，数据没有变化（设置 → 设备与更新 → 存储空间 里有原因）";
+                return "存储空间没有" + op + "，数据没有变化（设置 › 设备与更新 › 存储空间 里有原因）";
             }
         } catch (Exception ignored) { }
         return null;
@@ -457,7 +499,7 @@ public class HostService extends Service {
             t.setPadding(0, 0, 0, Ui.dp(c, 10));
             box.addView(t);
             android.widget.TextView m = Ui.text(c, "会退回 Kindle，电脑上就能看到 Kindle 盘；拔线后在书库点“VeraDroid 启动”，一键回到安卓。"
-                + "\n\n不想离开安卓：用“手机管理”（设置 → 手机管理，电脑浏览器打开网页传文件）或 adb。只是在充电就点“不用”。", 16, false);
+                + "\n\n不想离开安卓：用“手机管理”（设置 › 手机管理，电脑浏览器打开网页传文件）或 adb。只是在充电就点“不用”。", 16, false);
             m.setPadding(0, 0, 0, Ui.dp(c, 16));
             box.addView(m);
             android.widget.LinearLayout row = new android.widget.LinearLayout(c);
@@ -468,7 +510,7 @@ public class HostService extends Service {
             w2.leftMargin = Ui.dp(c, 8); w3.leftMargin = Ui.dp(c, 8);
             row.addView(Ui.button(c, "不再询问", 15, false, new android.view.View.OnClickListener() {
                 @Override public void onClick(android.view.View v) { try { d.dismiss(); } catch (Throwable ignored) { } HostLink.cmd("usbnoask");
-                    VeraToast.show(HostService.this, "以后插线不再询问（设置 → 设备 里可以改回来）"); }
+                    VeraToast.show(HostService.this, "以后插线不再询问（设置 › 设备 里可以改回来）"); }
             }), w1);
             row.addView(Ui.button(c, "不用", 15, false, new android.view.View.OnClickListener() {
                 @Override public void onClick(android.view.View v) { try { d.dismiss(); } catch (Throwable ignored) { } }

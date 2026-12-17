@@ -368,6 +368,7 @@ bat_poke_tick() {
             bp_l=$(lipc-get-prop com.lab126.powerd battLevel 2>/dev/null)
             bp_cg=$(lipc-get-prop com.lab126.powerd isCharging 2>/dev/null)
             type status_batt_write >/dev/null 2>&1 && status_batt_write "$bp_l" "$bp_cg"
+            type batmirror_update >/dev/null 2>&1 && batmirror_update "$bp_l" "$bp_cg"
             ;;
     esac
     # 只有 KS3 / KSC 跳过：PW6 / PW7 也有 fp9967-bl0，以前按背光节点判断，把它们的电池 uevent 也停了，Android 里电量不动（2026-12-07 审计）

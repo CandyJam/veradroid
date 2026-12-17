@@ -6,6 +6,7 @@
 # change：healthd 马上重读，面板 700 ms / 2.5 s 的复查就拿到新值。冻结时不写；uevent 属性太多的驱动（max77796，见 watchdog.sh）不写。
 status_bat_poke() {
     { [ -f "$W/saver_frozen" ] || [ -f "$W/frozen" ]; } && return 0
+    type batmirror_update >/dev/null 2>&1 && batmirror_update
     # KS3 / KSC (bd718xx-power / Linux 6.6): writing 'change' to power_supply/*/uevent crashes powerd with SIGSEGV (2ms later),
     # causing Upstart respawn -> FL_Open(0) -> brightness ramp loop on every panel pull-down! healthd updates natively on KS3.
     # 只有 KS3 / KSC 跳过：PW6 / PW7 也有 fp9967-bl0，以前按背光节点判断，把它们的电池 uevent 也停了，Android 里电量不动（2026-12-07 审计）
@@ -26,6 +27,56 @@ status_bat_poke() {
         [ -n "$_sbp_st" ] && [ ! -r "$sbp_d/status" ] && continue
         echo change > "$sbp_d/uevent" 2>/dev/null
     done
+    return 0
+}
+# 电量镜像（#263 KV：微信读书等应用里的电量和面板差几格；#246 KV：没在充电，安卓却一直当作在充电，使用统计停在“正在充电”）。
+# 面板 / 桌面显示的是 Kindle 自己的电量（powerd battLevel / isCharging，和 Kindle 桌面一样），安卓的 healthd 读的是驱动原始的
+# capacity、status 和充电口的 online，两边对不上。容器起来时把电池的 capacity / status 和各充电口的 online 换成 $W/psy 里的
+# 普通文件（bind mount 到只读 sysfs 的单个文件上），之后每次同步电量（看门狗 bat_poke_tick、拉面板时 status_bat_poke）先按 powerd
+# 改写这些文件，再照常发 change uevent，healthd 重读到的就是 Kindle 的值。powerd 读不到时不改（文件里是开机时拷的原始值）。
+# 文件只能原地改写（bind 的是那个 inode），不能换新文件。BAT_MIRROR=0 关掉（重启 Android 生效）。
+batmirror_setup() {   # $1 = 容器根
+    [ "${BAT_MIRROR:-1}" = 1 ] || return 0
+    command -v lipc-get-prop >/dev/null 2>&1 || return 0
+    _bm_l=$(lipc-get-prop com.lab126.powerd battLevel 2>/dev/null)
+    case "$_bm_l" in ''|*[!0-9]*) return 0 ;; esac
+    _bm_d=$W/psy; rm -rf "$_bm_d"; mkdir -p "$_bm_d" || return 0
+    for _bm_p in "$1"/sys/class/power_supply/*; do
+        _bm_n=${_bm_p##*/}; _bm_t=; [ -r "$_bm_p/type" ] && read -r _bm_t < "$_bm_p/type" 2>/dev/null
+        case "$_bm_t" in
+            Battery) _bm_fs="capacity status" ;;
+            Mains|USB|USB_DCP|USB_CDP|USB_ACA|Wireless) _bm_fs=online ;;
+            *) continue ;;
+        esac
+        for _bm_f in $_bm_fs; do
+            [ -r "$_bm_p/$_bm_f" ] || continue
+            mkdir -p "$_bm_d/$_bm_n" && cat "$_bm_p/$_bm_f" > "$_bm_d/$_bm_n/$_bm_f" 2>/dev/null || continue
+            if mount --bind "$_bm_d/$_bm_n/$_bm_f" "$_bm_p/$_bm_f" 2>/dev/null; then echo "$_bm_t $_bm_n $_bm_f" >> "$_bm_d/list"
+            else rm -f "$_bm_d/$_bm_n/$_bm_f"; fi
+        done
+    done
+    [ -s "$_bm_d/list" ] || return 0
+    t "battery: android reads the Kindle's own level / charging ($(tr '\n' ',' < "$_bm_d/list"))"
+    batmirror_update "$_bm_l" "$(lipc-get-prop com.lab126.powerd isCharging 2>/dev/null)"
+}
+batmirror_update() {  # [$1 电量 $2 是否在充电]，不给就问 powerd
+    [ -s "$W/psy/list" ] || return 0
+    _bu_l=$1; _bu_c=$2
+    [ -n "$_bu_l" ] || { _bu_l=$(lipc-get-prop com.lab126.powerd battLevel 2>/dev/null); _bu_c=$(lipc-get-prop com.lab126.powerd isCharging 2>/dev/null); }
+    case "$_bu_l" in ''|*[!0-9]*) return 0 ;; esac
+    [ "$_bu_l" -le 100 ] 2>/dev/null || return 0
+    _bu_st=Discharging; [ "$_bu_c" = 1 ] && { _bu_st=Charging; [ "$_bu_l" -ge 100 ] && _bu_st=Full; }
+    _bu_on=0
+    while read -r _bu_t _bu_n _bu_f; do
+        case "$_bu_f" in
+            capacity) _bu_v=$_bu_l ;;
+            status) _bu_v=$_bu_st ;;
+            online) if [ "$_bu_c" = 1 ] && [ "$_bu_on" = 0 ]; then _bu_v=1; _bu_on=1; else _bu_v=0; fi ;;
+            *) continue ;;
+        esac
+        _bu_x=$W/psy/$_bu_n/$_bu_f; _bu_o=; read -r _bu_o < "$_bu_x" 2>/dev/null
+        [ "$_bu_o" = "$_bu_v" ] || echo "$_bu_v" > "$_bu_x" 2>/dev/null
+    done < "$W/psy/list"
     return 0
 }
 _st_ip() {
@@ -189,11 +240,16 @@ status_write() {
         # 系统更新（桌面的“检查系统更新”和“自动更新”设置用；容器里看不到 $VD）：装的版本、按类别编的系统、
         # 自动更新方式（1 自动安装 / notify 只提醒 / 0 关闭）、只提醒时宿主发现的新版本
         echo "sysversion=$_sw_v"; echo "imageclass=$_sw_ic"
+        # 问题反馈的二维码（桌面）：机型代号和 Kindle 固件号，手机扫码打开官网反馈页时预填
+        _st_hm=; [ -r "$SYS/model" ] && read -r _st_hm < "$SYS/model" 2>/dev/null
+        echo "hwmodel=$(printf %s "$_st_hm" | tr -cd '0-9A-Za-z_.-' | cut -c1-24)"
+        echo "kfw=$(head -1 /etc/prettyversion.txt 2>/dev/null | sed -n 's/.*Kindle[^0-9]*\([0-9][0-9.]*\).*/\1/p' | cut -c1-20)"
         case "$_sw_au" in 0) echo "autoupdate=0" ;; notify) echo "autoupdate=notify" ;; *) echo "autoupdate=1" ;; esac
         echo "update_available=$_sw_ua"
         echo "memtotal_mb=$((_sm_t / 1024))"; echo "memavail_mb=$((_sm_av / 1024))"
         echo "haswarmth=$_has_warm"
         [ -n "$slp" ] && echo "hassleeptime=1" || echo "hassleeptime=0"
+        type sleep_wifi_eff >/dev/null 2>&1 && echo "sleepwifioff=$(sleep_wifi_eff)"
         echo "haslight=$_has_fl"
         if [ "$_st_mod" = cs ] || [ "$_st_mod" = ksc ] || [ "$_fb_bpp" = 32 ]; then echo "hascolor=1"; else echo "hascolor=0"; fi
         # 自动亮度：powerd 有 flAuto，而且机器上真有光线传感器才显示这个开关。
@@ -224,10 +280,13 @@ status_write() {
         ps=$(type wifi_ps_state >/dev/null 2>&1 && wifi_ps_state); [ -n "$ps" ] && echo "wifips=$ps"
         echo "wifipsmode=${WIFI_PS:-auto}"
         if [ -e /lib/ld-linux-armhf.so.3 ]; then _vdk="$VD/bin/vdkaf"; else _vdk="$VD/bin/vdkaf-sf"; fi
+        [ -f "$_vdk" ] && [ ! -x "$_vdk" ] && chmod 755 "$_vdk" 2>/dev/null   # 社区 #78：更新后丢了执行位，开机直启一直“没有执行权限”
         if [ -f /etc/upstart/framework.conf ] && [ -f "$VD/boot/direct-boot/enable-direct-boot.sh" ] && [ -x "$_vdk" ]; then echo "hasdirectboot=1"; else echo "hasdirectboot=0"
             # 不支持的原因给桌面看（以前开关直接不显示，用户以为找错了地方：#105 PW5 2.10.68）
             if [ ! -f /etc/upstart/framework.conf ]; then echo "directbootwhy=noframework"
             elif [ ! -f "$VD/boot/direct-boot/enable-direct-boot.sh" ]; then echo "directbootwhy=noscript"
+            # 软浮点固件（PW5 5.16.2 及更早）上框架不能停（framework.sh 会退回 keep），不是“没有执行权限”（#299）
+            elif [ ! -e /lib/ld-linux-armhf.so.3 ]; then echo "directbootwhy=oldfw"
             else echo "directbootwhy=nokaf"; fi
         fi
         if [ -f "$VD/state/direct-boot.on" ] && [ -f /etc/upstart/veradroid-boot.conf ]; then echo "directboot=1"; else echo "directboot=0"; fi

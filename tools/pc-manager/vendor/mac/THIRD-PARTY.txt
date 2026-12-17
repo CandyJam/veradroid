@@ -1,0 +1,4 @@
+vdmtp 静态链接了以下开源库（源码未修改，构建脚本见 native/build-vdmtp-mac.sh）：
+- libmtp 1.1.23  https://github.com/libmtp/libmtp  LGPL-2.1-or-later
+- libusb 1.0.27  https://github.com/libusb/libusb  LGPL-2.1-or-later
+按 LGPL 要求：用户可从上述地址取得源码，并用 native/vdmtp.c 与 native/build-vdmtp-mac.sh 重新链接出 vdmtp 替换本程序里的同名文件。

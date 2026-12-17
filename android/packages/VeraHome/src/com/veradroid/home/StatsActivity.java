@@ -31,7 +31,7 @@ public class StatsActivity extends Activity {
         page.addView(title);
 
         sub = Ui.text(this, Stats.syncStatusLine(this), 14, false);
-        sub.setTextColor(Color.DKGRAY);
+        sub.setTextColor(Color.BLACK);
         sub.setPadding(0, 0, 0, dp(8));
         page.addView(sub);
 
@@ -84,6 +84,7 @@ public class StatsActivity extends Activity {
         sub.setText(Stats.syncStatusLine(this));
         list.removeAllViews();
         section("电量", Stats.batteryLines(this));
+        section("待机耗电体检（过去 24 小时）", Stats.batteryAudit(this));
         section("阅读总览（含第三方阅读应用）", Stats.readingLines(this));
         section("按应用统计", Stats.appLines(this));
 
@@ -133,10 +134,24 @@ public class StatsActivity extends Activity {
         row.addView(Ui.button(this, "重置本机阅读统计", 15, false, new View.OnClickListener() {
             @Override public void onClick(View v) { confirmReset(); }
         }), lp2);
+        if (Blocks.on(this)) {   // 第十六轮：两颗粗体胶囊换成两行列表（和“我的”页一样，标题 + 小字 + ›），说明缩成一句
+            final View syncBtn = row.getChildAt(0), resetBtn = row.getChildAt(1);
+            String syncHint = !bound ? "未绑定账号" : (on ? "已开" : "已关");
+            LinearLayout r1 = Blocks.navRow(this, "多设备互通", syncHint, new View.OnClickListener() {
+                @Override public void onClick(View v) { syncBtn.performClick(); } });
+            LinearLayout r2 = Blocks.navRow(this, "重置本机阅读统计", "只计屏幕亮着时的阅读；旧版留下的异常数据可以清掉", new View.OnClickListener() {
+                @Override public void onClick(View v) { resetBtn.performClick(); } });
+            r1.setPadding(0, r1.getPaddingTop(), r1.getPaddingRight(), r1.getPaddingBottom());
+            r2.setPadding(0, r2.getPaddingTop(), r2.getPaddingRight(), r2.getPaddingBottom());
+            list.addView(r1);
+            list.addView(Blocks.sep(this));
+            list.addView(r2);
+            return;
+        }
         list.addView(row);
 
         TextView tip = Ui.text(this, "说明：仅统计点亮使用中的有效阅读时长，合盖休眠与锁屏期间不再计入。如旧版本残留异常数据，可点右侧重置。", 13, false);
-        tip.setTextColor(Color.DKGRAY);
+        tip.setTextColor(Color.BLACK);
         tip.setPadding(0, dp(2), 0, dp(10));
         list.addView(tip);
     }

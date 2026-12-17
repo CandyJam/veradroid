@@ -9,8 +9,9 @@
         { "name": "离线安装（documents 离线包） / Offline Install", "priority": 3, "action": "/bin/sh", "params": "/mnt/us/extensions/VeraDroid/install.sh offline", "exitmenu": true },
         { "name": "恢复书库入口 / Restore Library Entry", "priority": 4, "action": "/bin/sh", "params": "/mnt/us/extensions/VeraDroid/restore-entry.sh", "exitmenu": true },
         { "name": "清理残留空间 / Reclaim Space", "priority": 5, "action": "/bin/sh", "params": "/mnt/us/extensions/VeraDroid/reclaim.sh", "exitmenu": true },
-        { "name": "停止 VeraDroid（回到 Kindle） / Stop VeraDroid", "priority": 6, "action": "/bin/sh", "params": "/mnt/us/extensions/VeraDroid/stop.sh", "exitmenu": true },
-        { "name": "卸载 VeraDroid（点两次） / Uninstall (tap twice)", "priority": 7, "action": "/bin/sh", "params": "/mnt/us/extensions/VeraDroid/uninstall.sh", "exitmenu": true }
+        { "name": "回到上一版（点两次） / Back to Previous Version (tap twice)", "priority": 6, "action": "/bin/sh", "params": "/mnt/us/extensions/VeraDroid/rollback.sh", "exitmenu": true },
+        { "name": "停止 VeraDroid（回到 Kindle） / Stop VeraDroid", "priority": 7, "action": "/bin/sh", "params": "/mnt/us/extensions/VeraDroid/stop.sh", "exitmenu": true },
+        { "name": "卸载 VeraDroid（点两次） / Uninstall (tap twice)", "priority": 8, "action": "/bin/sh", "params": "/mnt/us/extensions/VeraDroid/uninstall.sh", "exitmenu": true }
       ]
     }
   ]

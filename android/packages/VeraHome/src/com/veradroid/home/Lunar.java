@@ -68,7 +68,52 @@ final class Lunar {
         return lon < 0 ? lon + 360 : lon;
     }
 
-    /** 日历格子里的小字：节气优先，初一写月份，其余写农历日。 */
+    // ---------------------------------------------------------------- 显示用（docs/i18n.md）：中文原样；日文用旧暦的写法；英文写数字
+    private static final String[] TERMS_JA = { "春分", "清明", "穀雨", "立夏", "小満", "芒種", "夏至", "小暑", "大暑", "立秋", "処暑", "白露",
+        "秋分", "寒露", "霜降", "立冬", "小雪", "大雪", "冬至", "小寒", "大寒", "立春", "雨水", "啓蟄" };
+    private static final String[] TERMS_EN = { "Spring Equinox", "Clear and Bright", "Grain Rain", "Start of Summer", "Grain Buds", "Grain in Ear",
+        "Summer Solstice", "Minor Heat", "Major Heat", "Start of Autumn", "End of Heat", "White Dew", "Autumn Equinox", "Cold Dew", "Frost's Descent",
+        "Start of Winter", "Minor Snow", "Major Snow", "Winter Solstice", "Minor Cold", "Major Cold", "Start of Spring", "Rain Water", "Awakening of Insects" };
+
+    /** 节气名按界面语言。 */
+    static String termShow(String t) {
+        if (t == null || "zh".equals(L.lang())) return t;
+        for (int i = 0; i < TERMS.length; i++) if (TERMS[i].equals(t)) return "ja".equals(L.lang()) ? TERMS_JA[i] : TERMS_EN[i];
+        return t;
+    }
+    private static int monthNo(String mon) {   // "闰四月" → 4
+        String m = mon.replace("闰", "").replace("月", "");
+        for (int i = 0; i < MONTHS.length; i++) if (MONTHS[i].equals(m)) return i + 1;
+        return 0;
+    }
+    private static int dayNo(String day) { for (int i = 1; i <= 30; i++) if (dayName(i).equals(day)) return i; return 0; }
+    /** 农历月名按界面语言：日文 冬月→十一月、腊月→十二月、闰→閏；英文 "L10"（闰月 "Leap 4"）。 */
+    static String monthShow(String mon) {
+        if (mon == null || "zh".equals(L.lang())) return mon;
+        int n = monthNo(mon); boolean leap = mon.startsWith("闰");
+        if ("ja".equals(L.lang())) {
+            String k = n == 11 ? "十一" : n == 12 ? "十二" : n == 1 ? "正" : MONTHS[Math.max(0, n - 1)];
+            return (leap ? "閏" : "") + k + "月";
+        }
+        return (leap ? "Leap " : "") + n;
+    }
+    /** “农历十月廿四”整句：中文原样；日文“旧暦十月廿四日”；英文“Lunar 10/24”。 */
+    static String label(String[] l) {
+        if (l == null) return "";
+        if ("zh".equals(L.lang())) return "农历" + l[0] + l[1];
+        if ("ja".equals(L.lang())) return "旧暦" + monthShow(l[0]) + l[1] + "日";
+        return "Lunar " + monthShow(l[0]) + "/" + dayNo(l[1]);
+    }
+    /** 日历格子里的小字按界面语言：中文原样；日文月名 / 节气换写法；英文格子太小，留空。 */
+    static String cellShow(String s) {
+        if (s == null || s.length() == 0 || "zh".equals(L.lang())) return s;
+        if (!"ja".equals(L.lang())) return "";
+        String t = termShow(s);
+        if (t != s) return t;
+        return s.endsWith("月") ? monthShow(s) : s;
+    }
+
+    /** 日历格子里的小字：节气优先，初一写月份，其余写农历日。 */    /** 日历格子里的小字：节气优先，初一写月份，其余写农历日。 */
     static String cellLabel(int y, int m, int d) {
         String t = term(y, m, d);
         if (t != null) return t;

@@ -38,6 +38,8 @@ public class StoreActivity extends Activity {
     private final int[] tagCounts = { -1, -1, -1, -1, -1, -1, -1 };
     private String query = "";
     private int batch = 1, batches = 1;
+    /** “应用更新”：下一次加载取全部分类、全部页，只列已安装且商店里有更新版本的应用（用一次就复位） */
+    private boolean updOnly;
     private int loadGen = 0;
     private LinearLayout tabs, tagBar;
     private final Handler ui = new Handler(Looper.getMainLooper());
@@ -70,6 +72,8 @@ public class StoreActivity extends Activity {
         String name, pkg, versionName, description, sha, download;
         String uploader = "", source = "", iconUrl = "", tag = "";
         boolean user;                               // 用户上传的（已审核）
+        /** 站长给这个版本标的推荐机型线（pw6 / k49 / legacy，逗号分隔）和理由（服务器 recommend_for / recommend_note） */
+        String recFor = "", recNote = "";
         /** 同一个包的所有在架版本（服务器 vsel=1 时给，新的在前；只有一个版本时为空）：详情里“其他版本”选着下载。 */
         List<App> versions = new ArrayList<App>();
         android.graphics.drawable.Drawable icon;   // 已经装了的应用的图标（后台取好）；没装的画首字
@@ -77,6 +81,7 @@ public class StoreActivity extends Activity {
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
+        if (Kids.on(this) && !Kids.passing(this)) { KidsActivity.openGate(this); finish(); return; }   // 儿童模式：装应用要家长 PIN
         HostLink.init(this);
         getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.WHITE));
         getWindow().setWindowAnimations(0);
@@ -127,12 +132,13 @@ public class StoreActivity extends Activity {
             @Override public void onClick(View v) { searchDialog(); }
         }), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         actions.addView(Ui.button(this, "应用更新", 16, false, new View.OnClickListener() {
-            @Override public void onClick(View v) { Update.now(StoreActivity.this); }
+            @Override public void onClick(View v) { updOnly = true; tagIdx = 0; tagBarRender(); batch = 1; load(); }
         }), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         page.addView(actions);
         Blocks.restyle(this, page, title, actions, "Store / e-ink apps");
 
         tabsRender();
+        if (getIntent() != null && getIntent().getBooleanExtra("upd", false)) updOnly = true;   // 从首页“N 个应用有新版本”的提醒点“去商店”进来：直接列出有新版本的已装应用
         tagBarRender();
         load(false);
     }
@@ -143,6 +149,29 @@ public class StoreActivity extends Activity {
         if (cat != 0) { tagBar.setVisibility(View.GONE); return; }
         tagBar.setVisibility(View.VISIBLE);
         int[][] rows = { { 0, 1, 2, 3 }, { 4, 5, 6 } };
+        if (Blocks.on(this)) {   // 第十五轮：分类是两排去掉外框的分段（选中的一颗黑胶囊，其余是字），不再是七颗粗体空心胶囊
+            for (int r = 0; r < rows.length; r++) {
+                final int[] rr = rows[r];
+                String[] ls = new String[rr.length];
+                int sel = -1;
+                for (int c = 0; c < rr.length; c++) {
+                    int idx = rr[c];
+                    ls[c] = TAG_L[idx] + (idx == 0 ? (counts[0] > 0 ? " " + counts[0] : "") : (tagCounts[idx] > 0 ? " " + tagCounts[idx] : ""));
+                    if (idx == tagIdx) sel = c;
+                }
+                Blocks.SegBar sb = new Blocks.SegBar(this, ls, sel, new Blocks.SegBar.Listener() {
+                    @Override public void onPick(int i) {
+                        if (tagIdx == rr[i]) return;
+                        tagIdx = rr[i];
+                        batch = 1;
+                        tagBarRender();
+                        load();
+                    }
+                }).chips();
+                tagBar.addView(sb, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            }
+            return;
+        }
         int h = dp(38);
         for (int r = 0; r < rows.length; r++) {
             LinearLayout row = new LinearLayout(this);
@@ -237,6 +266,20 @@ public class StoreActivity extends Activity {
     /** 官方推荐 | 用户上传 | 字体商店：选中的那一栏黑底。 */
     private void tabsRender() {
         tabs.removeAllViews();
+        if (Blocks.on(this)) {   // 第十五轮：来源用和文件页一样的文字标签（当前的粗体 + 下划线），不再是三颗大胶囊
+            String[] ls = new String[CATS.length + 1];
+            for (int i = 0; i < CATS.length; i++) ls[i] = CAT_L[i] + (counts[i] >= 0 ? " " + counts[i] : "");
+            ls[CATS.length] = "字体商店";
+            final Blocks.SegBar[] holder = new Blocks.SegBar[1];
+            holder[0] = new Blocks.SegBar(this, ls, cat, new Blocks.SegBar.Listener() {
+                @Override public void onPick(int idx) {
+                    if (idx == CATS.length) { holder[0].select(cat); FontStoreActivity.open(StoreActivity.this); return; }
+                    cat = idx; batch = 1; tabsRender(); tagBarRender(); load();
+                }
+            }).tabs();
+            tabs.addView(holder[0], new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            return;
+        }
         for (int i = 0; i <= CATS.length; i++) {
             final int idx = i;
             String label = i == CATS.length ? "字体商店" : CAT_L[i] + (counts[i] >= 0 ? " " + counts[i] : "");
@@ -283,10 +326,11 @@ public class StoreActivity extends Activity {
     private void load(boolean clearFinishedJob) {
         final String t = token();
         final int myCat = cat, myBatch = batch, myTag = tagIdx;
+        final boolean myUpd = updOnly; updOnly = false;
         final int myGen = ++loadGen;
         final String q = query;
         if (clearFinishedJob && JOB_ID.get() < 0) jobMsg = null;   // 切分类 / 标签 / 搜索 / 翻批 / 手动同步时清掉已结束的历史安装提示
-        status.setText(jobMsg != null ? jobMsg : "正在同步…");
+        status.setText(L.t(jobMsg != null ? jobMsg : "正在同步…"));
         if (scroll != null) scroll.scrollTo(0, 0);
         list.removeAllViews();
         new Thread(new Runnable() {
@@ -316,6 +360,24 @@ public class StoreActivity extends Activity {
                     JSONArray arr = j.optJSONArray("apps");
                     // 老服务器不认 category：给的是整份官方列表，“用户上传”那一栏就是空的
                     if (cs == null && myCat != 0) arr = null;
+                    if (myUpd) {   // 应用更新：两类、每类所有页（商店一共一百多个应用，每页 50 个）
+                        JSONArray all = new JSONArray();
+                        java.util.Set<String> seen = new java.util.HashSet<String>();
+                        for (int ci = 0; ci < CATS.length; ci++) {
+                            int pages = 1;
+                            for (int pg = 1; pg <= pages && pg <= 10; pg++) {
+                                JSONObject jj = get(StoreNet.base() + "/api/store/apps?category=" + CATS[ci] + "&page=" + pg + "&per=50&q="
+                                    + "&vsel=1&device_id=" + enc(Update.deviceId(StoreActivity.this)) + "&token=" + enc(t));
+                                pages = Math.max(1, jj.optInt("pages", 1));
+                                JSONArray aa = jj.optJSONArray("apps");
+                                if (aa != null) for (int k = 0; k < aa.length(); k++) {
+                                    JSONObject o = aa.optJSONObject(k);
+                                    if (o != null && seen.add(o.optString("package"))) all.put(o);
+                                }
+                            }
+                        }
+                        arr = all; cnt[2] = 1;
+                    }
                     if (arr != null) for (int i = 0; i < arr.length(); i++) {
                         JSONObject o = arr.getJSONObject(i);
                         App a = new App();
@@ -331,6 +393,7 @@ public class StoreActivity extends Activity {
                         if (!a.user && rawTag.length() == 0) rawTag = inferTag(a.pkg, a.name, a.description);
                         a.tag = rawTag;
                         a.uploader = o.optString("uploader"); a.source = o.optString("source"); a.iconUrl = o.optString("icon");
+                        a.recFor = o.optString("recommend_for", ""); a.recNote = o.optString("recommend_note", "");
                         JSONArray vs = o.optJSONArray("versions");
                         if (vs != null) for (int k = 0; k < vs.length(); k++) {
                             JSONObject v = vs.optJSONObject(k);
@@ -341,6 +404,7 @@ public class StoreActivity extends Activity {
                             x.description = v.optString("description"); x.size = v.optLong("size"); x.sha = v.optString("sha256");
                             x.download = v.optString("download"); x.user = a.user; x.tag = a.tag; x.uploader = a.uploader;
                             x.source = a.source; x.iconUrl = a.iconUrl;
+                            x.recFor = v.optString("recommend_for", ""); x.recNote = v.optString("recommend_note", "");
                             a.versions.add(x);
                         }
                         try { a.icon = getPackageManager().getApplicationIcon(a.pkg); } catch (Throwable ignored) { }
@@ -362,6 +426,15 @@ public class StoreActivity extends Activity {
                     if (fe != null) { showError(fe); return; }
                     if (instMap != null) installedVersions = instMap;
                     apps.clear(); apps.addAll(got);
+                    if (myUpd) {
+                        java.util.Iterator<App> it = apps.iterator();
+                        while (it.hasNext()) {
+                            App a = it.next();
+                            Integer iv = installedVersions.get(a.pkg);
+                            App rec = recommended(a);   // 装的正好是推荐给这台机器的版本（比如老机型用的微信读书 1.9.7）：不算有更新
+                            if (iv == null || iv <= 0 || a.versionCode <= iv || (rec != null && rec.versionCode == iv)) it.remove();
+                        }
+                    }
                     batches = cnt[2];
                     boolean tcChanged = false;
                     if (cnt[0] != counts[0] || cnt[1] != counts[1]) {
@@ -371,7 +444,8 @@ public class StoreActivity extends Activity {
                     for (int k = 1; k < TAGS.length; k++) if (tcnt[k] >= 0 && tcnt[k] != tagCounts[k]) { tagCounts[k] = tcnt[k]; tcChanged = true; }
                     if (tcChanged) tagBarRender();
                     render();
-                    icons(got, myGen);
+                    if (myUpd) status.setText(L.t(apps.isEmpty() ? "已安装的应用都是商店里的最新版本" : apps.size() + " 个已安装的应用有新版本：点进去选“更新到这个版本”"));
+                    icons(myUpd ? new ArrayList<App>(apps) : got, myGen);
                 } });
             }
         }, "StoreSync").start();
@@ -414,6 +488,19 @@ public class StoreActivity extends Activity {
         } });
     }
 
+    /** 站长推荐给这台机器（按机型线）的版本；没有标就是 null */
+    static App recommended(App a) {
+        String line = SysUpdate.line();
+        List<App> all = a.versions.isEmpty() ? java.util.Collections.singletonList(a) : a.versions;
+        for (App v : all) if (("," + v.recFor.replace(" ", "") + ",").contains("," + line + ",")) return v;
+        return null;
+    }
+
+    private String versionNameOf(App a, int code) {
+        for (App v : a.versions) if (v.versionCode == code) return v.versionName;
+        return a.versionCode == code ? a.versionName : null;
+    }
+
     /** 应用的完整说明、上传者、校验值；用户上传的还写明怎么举报。 */
     private void detail(final App a) {
         StringBuilder sb = new StringBuilder();
@@ -425,11 +512,20 @@ public class StoreActivity extends Activity {
         if (a.sha.length() >= 16) sb.append("\n\nSHA-256 ").append(a.sha.substring(0, 16)).append("…");
         if (a.user) sb.append("\n\n用户上传的应用由上传者提供。有问题（侵权、不安全、打不开）请到 veradroid.wenjin.jp/store/apps 点它旁边的“举报 / 下架”。");
         int inst = installed(a.pkg);
+        final App rec = recommended(a);
+        if (rec != null && a.versions.size() > 1) {
+            sb.append("\n\n这台机器推荐装 ").append(rec.versionName).append(rec.recNote.length() > 0 ? "：" + rec.recNote : "。");
+            String iv = inst > 0 ? versionNameOf(a, inst) : null;
+            if (inst > 0 && inst != rec.versionCode) sb.append("\n你现在装的是 ").append(iv != null ? iv : "别的版本").append("，可以点“换成推荐版本”（数据保留）。");
+        }
         if (a.versions.size() > 1) sb.append("\n\n有 ").append(a.versions.size()).append(" 个版本可以选，点“其他版本”。");
         VeraDialog.Builder bd = new VeraDialog.Builder(this).title(a.name).message(sb.toString());
         if (a.versions.size() > 1) bd.negative("其他版本", new Runnable() { @Override public void run() { versionPicker(a); } });
         else bd.negative("关闭", null);
-        bd.positive(inst <= 0 ? "安装" : (inst < a.versionCode ? "更新" : "重新安装"), new Runnable() { @Override public void run() { confirmOrInstall(a); } }).show();
+        if (rec != null && rec.versionCode != a.versionCode && a.versions.size() > 1 && inst != rec.versionCode)
+            bd.positive(inst <= 0 ? "安装推荐版本 " + rec.versionName : "换成推荐版本 " + rec.versionName, new Runnable() { @Override public void run() { install(rec); } }).show();
+        else
+            bd.positive(inst <= 0 ? "安装" : (inst < a.versionCode && (rec == null || inst != rec.versionCode) ? "更新" : "重新安装"), new Runnable() { @Override public void run() { confirmOrInstall(inst > 0 && rec != null && inst == rec.versionCode ? rec : a); } }).show();
     }
 
     /** 同一个包的各个版本：列出版本号、大小、哪个是装着的；选一个看它的说明并安装（旧版也能装：宿主 pm install -r -d，保留数据）。 */
@@ -438,13 +534,14 @@ public class StoreActivity extends Activity {
         String[] items = new String[a.versions.size()];
         for (int i = 0; i < items.length; i++) {
             App v = a.versions.get(i);
-            items[i] = v.versionName + (i == 0 ? "（最新）" : "") + " · " + StoreNet.mb(v.size) + (inst > 0 && inst == v.versionCode ? " · 已安装" : "");
+            items[i] = v.versionName + (i == 0 ? "（最新）" : "") + (v == recommended(a) ? "（推荐给你的机器）" : "") + " · " + StoreNet.mb(v.size) + (inst > 0 && inst == v.versionCode ? " · 已安装" : "");
         }
         new VeraDialog.Builder(this).title(a.name + " · 选择版本").items(items, new VeraDialog.OnPick() {
             @Override public void onPick(int which) {
                 final App v = a.versions.get(which);
                 StringBuilder sb = new StringBuilder();
                 sb.append("版本 ").append(v.versionName).append(" · ").append(StoreNet.mb(v.size));
+                if (v == recommended(a) && v.recNote.length() > 0) sb.append("\n\n推荐给你的机器：").append(v.recNote);
                 if (v.description.length() > 0) sb.append("\n\n").append(v.description);
                 if (inst > v.versionCode) sb.append("\n\n现在装的是更新的版本，装这个会退回旧版本，已有的数据保留。退回后打开闪退的话，卸载以后再装这个版本。");
                 new VeraDialog.Builder(StoreActivity.this).title(v.name + " " + v.versionName).message(sb.toString())
@@ -478,9 +575,9 @@ public class StoreActivity extends Activity {
             if (activeTag.length() == 0 || activeTag.equals(a.tag)) shown.add(a);
         }
         String what = query.length() > 0 ? "“" + query + "”" : (activeTag.length() > 0 ? activeTag : CAT_L[cat]);
-        status.setText(shown.isEmpty() ? (query.length() > 0 ? "没有找到" + what + "。" : cat == 1 ? "还没有用户上传的应用。在 veradroid.wenjin.jp 登录后可以上传。" : "当前分类下还没有应用。")
+        status.setText(L.t(shown.isEmpty() ? (query.length() > 0 ? "没有找到" + what + "。" : cat == 1 ? "还没有用户上传的应用。在 veradroid.wenjin.jp 登录后可以上传。" : "当前分类下还没有应用。")
             : what + " " + shown.size() + " 个" + (batches > 1 ? "（第 " + batch + " / " + batches + " 批）" : "")
-              + (cat == 1 ? " · 都经过人工审核" : " · 阅读类已置顶"));
+              + (cat == 1 ? " · 都经过人工审核" : " · 阅读类已置顶")));
         if (jobMsg != null) status.setText(jobMsg);   // 保留进行中进度或尚未清除的后台安装结果
         list.removeAllViews();
         iconBoxes.clear();
@@ -526,20 +623,22 @@ public class StoreActivity extends Activity {
             LinearLayout col = new LinearLayout(this);
             col.setOrientation(LinearLayout.VERTICAL);
             col.setPadding(dp(12), 0, dp(10), 0);
-            TextView n = Ui.text(this, a.name, 19, true);
+            TextView n = Ui.text(this, a.name, 19, !Blocks.on(this));   // 第十五轮：方块风格应用名常规字重（一页十几行粗体太黑）
             n.setSingleLine(true);
             n.setEllipsize(android.text.TextUtils.TruncateAt.END);
             col.addView(n);
             int installed = installed(a.pkg);
             int activeJob = JOB_ID.get();
             boolean isActive = a.id > 0 && a.id == activeJob;
-            final boolean isOpen = !isActive && installed > 0 && installed >= a.versionCode;
+            final App recV = recommended(a);
+            // 装的就是推荐给这台机器的版本：不提示“更新”（老机型上 1.9.7 比新版流畅，别引着用户升上去）
+            final boolean isOpen = !isActive && installed > 0 && (installed >= a.versionCode || (recV != null && installed == recV.versionCode));
             String label = isActive ? (jobInstalling ? "安装中" : "下载中")
-                : (installed <= 0 ? "安装" : (installed < a.versionCode ? "更新" : "打开"));
+                : (installed <= 0 ? "安装" : (!isOpen ? "更新" : "打开"));
             String tagPrefix = (!a.user && a.tag.length() > 0) ? "[" + a.tag + "] · " : "";
-            TextView meta = Ui.text(this, tagPrefix + a.versionName + (a.versions.size() > 1 ? "（" + a.versions.size() + " 个版本）" : "") + " · " + StoreNet.mb(a.size) + (installed > 0 ? " · 已装" : "")
+            TextView meta = Ui.text(this, tagPrefix + a.versionName + (a.versions.size() > 1 ? "（" + a.versions.size() + " 个版本" + (recV != null && recV.versionCode != a.versionCode ? "，推荐 " + recV.versionName : "") + "）" : "") + " · " + StoreNet.mb(a.size) + (installed > 0 ? " · 已装" : "")
                 + (a.user ? " · 用户上传 · " + a.uploader + " · 已审核" : " · " + a.pkg), 12, false);
-            meta.setTextColor(Blocks.on(this) ? Color.BLACK : Color.DKGRAY);
+            meta.setTextColor(Color.BLACK);
             meta.setSingleLine(true);
             meta.setEllipsize(android.text.TextUtils.TruncateAt.END);
             col.addView(meta);
@@ -564,11 +663,16 @@ public class StoreActivity extends Activity {
                         detail(a);
                         return;
                     }
+                    // 没装、站长给这台机器标了推荐版本：装推荐的那个（已装别的版本的点进详情里换）
+                    if (installed <= 0 && recV != null && recV.versionCode != a.versionCode) { install(recV); return; }
                     confirmOrInstall(a);
                 }
             };
-            View btn = Blocks.on(this) ? Blocks.button(this, label, !isOpen, btnClick)
-                : Ui.button(this, label, 15, !isOpen, btnClick);
+            // 第二十五轮：以前没装的全是黑底“安装”，一屏四五个实心按钮抢眼（样本清单：一屏最多一个实心）。
+            // 现在只有“更新”（已装、有新版，需要注意）是黑底；“安装 / 打开”都是空心
+            boolean solid = !isOpen && installed > 0;
+            View btn = Blocks.on(this) ? Blocks.button(this, label, solid, btnClick)
+                : Ui.button(this, label, 15, solid, btnClick);
             if (btn instanceof TextView) { ((TextView) btn).setSingleLine(true); ((TextView) btn).setGravity(Gravity.CENTER); }
             card.addView(btn, new LinearLayout.LayoutParams(btnW, ViewGroup.LayoutParams.WRAP_CONTENT));
             list.addView(card);
@@ -589,7 +693,7 @@ public class StoreActivity extends Activity {
     }
 
     private void showError(String e) {
-        status.setText("同步失败");
+        status.setText(L.t("同步失败"));
         list.removeAllViews();
         TextView t = Ui.text(this, e, 16, false);
         t.setPadding(0, dp(12), 0, dp(12));
@@ -601,7 +705,7 @@ public class StoreActivity extends Activity {
         list.addView(again, alp);
     }
 
-    private static java.util.Map<String, Integer> snapshotInstalled(Context c) {
+    static java.util.Map<String, Integer> snapshotInstalled(Context c) {
         java.util.Map<String, Integer> m = new java.util.HashMap<String, Integer>();
         try {
             List<android.content.pm.PackageInfo> pkgs = c.getPackageManager().getInstalledPackages(0);
@@ -704,7 +808,7 @@ public class StoreActivity extends Activity {
         if (e instanceof java.net.ConnectException) return "连不上服务器（连接被拒绝 / 被拦截）：换个网络再试";
         if (e instanceof javax.net.ssl.SSLException) return "安全连接（HTTPS）失败：检查 Kindle 的日期时间，或换个网络（" + m + "）";
         if (e instanceof OutOfMemoryError) return "内存不够：重启 VeraDroid 后再试";
-        if (m != null && (m.contains("ENOSPC") || m.contains("No space left"))) return "存储空间不够：设置 → 存储空间 里扩大系统盘，或删掉一些应用 / 书";
+        if (m != null && (m.contains("ENOSPC") || m.contains("No space left"))) return "存储空间不够：设置 › 存储空间 里扩大系统盘，或删掉一些应用 / 书";
         if (m != null && (m.contains("reset") || m.contains("unexpected end of stream") || m.contains("closed"))) return "网络连接中断（" + m + "）。再点一次安装会从断点继续";
         if (m == null || m.length() == 0) return e.getClass().getSimpleName();
         return m;
@@ -870,7 +974,7 @@ public class StoreActivity extends Activity {
         for (int i = 0; ; i++) {
             long have = new android.os.StatFs(dir.getAbsolutePath()).getAvailableBytes();
             if (have >= need) return;
-            if (i >= 30) throw new Exception("存储空间不够：需要约 " + (need >> 20) + " MB，现在剩 " + (have >> 20) + " MB（设置 → 存储空间 可以扩大系统盘）");
+            if (i >= 30) throw new Exception("存储空间不够：需要约 " + (need >> 20) + " MB，现在剩 " + (have >> 20) + " MB（设置 › 存储空间 可以扩大系统盘）");
             if (i == 0) say("存储空间不够，等系统盘自动扩大…");
             Thread.sleep(3000);
         }

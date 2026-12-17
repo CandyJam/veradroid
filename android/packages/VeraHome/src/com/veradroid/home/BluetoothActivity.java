@@ -42,7 +42,7 @@ public class BluetoothActivity extends Activity {
     private TextView status, power, bridge;
     private View powerBtn, bridgeBtn;
     private TextView scanBtn;
-    private Seg map, swap;
+    private Seg map, swap, force;
     private CtlWatch.Listener watch;
     private String lastList = null, lastStatus = null, lastResult = null;
     private boolean busy;              // 宿主正在做一个蓝牙操作
@@ -84,10 +84,10 @@ public class BluetoothActivity extends Activity {
         else {
         LinearLayout hd = new LinearLayout(this);
         hd.setOrientation(LinearLayout.HORIZONTAL); hd.setGravity(Gravity.CENTER_VERTICAL);
-        hd.addView(Icons.bar(this, Icons.Kind.BACK, 28, new View.OnClickListener() {
+        hd.addView(Icons.bar(this, Icons.Kind.BACK, Blocks.CLASSIC_BACK, new View.OnClickListener() {
             @Override public void onClick(View v) { finish(); }
         }));
-        TextView t = Ui.text(this, "蓝牙翻页器", 24, true); t.setPadding(dp(10), 0, 0, 0);
+        TextView t = Ui.text(this, "蓝牙翻页器", Blocks.CLASSIC_TITLE, true); t.setPadding(dp(10), 0, 0, 0);
         hd.addView(t, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         scanBtn = Ui.button(this, "扫描", 16, true, new View.OnClickListener() {
             @Override public void onClick(View v) { if (busy && "scan".equals(busyOp)) stopScan(); else scan(); }
@@ -114,7 +114,7 @@ public class BluetoothActivity extends Activity {
 
         status = Ui.text(this, "正在读取…", 15, false); status.setPadding(0, dp(6), 0, dp(6));
         root.addView(status);
-        root.addView(Ui.rule(this, 1, Color.BLACK));
+        if (!Blocks.on(this)) root.addView(Ui.rule(this, 1, Color.BLACK));   // 方块风格：下面的“已配对”标题自带下划线
 
         list = new LinearLayout(this);
         list.setOrientation(LinearLayout.VERTICAL);
@@ -139,6 +139,16 @@ public class BluetoothActivity extends Activity {
         });
         sr.addView(swap, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         root.addView(sr);
+        // 有的翻页器自称“完整键盘”，会被当成键盘直接转发：方向、按键映射都不管用（#212）。改成“都当翻页器”后重新连一次生效
+        LinearLayout fr = new LinearLayout(this);
+        fr.setOrientation(LinearLayout.HORIZONTAL); fr.setGravity(Gravity.CENTER_VERTICAL);
+        fr.setPadding(0, dp(8), 0, 0);
+        fr.addView(Ui.text(this, "识别", 15, true), new LinearLayout.LayoutParams(dp(56), ViewGroup.LayoutParams.WRAP_CONTENT));
+        force = new Seg(this, new String[] { "自动（键盘照常打字）", "都当翻页器" }, 15, new Seg.Listener() {
+            @Override public void onPick(int i) { HostLink.cmd("bt force " + i); VeraToast.show(BluetoothActivity.this, "翻页器断开再连上后生效"); }
+        });
+        fr.addView(force, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        root.addView(fr);
         TextView mh = Ui.text(this, "微信读书等阅读应用：在阅读设置里打开“音量键翻页”。应用不认音量键时改成“翻页键”或“方向键”。", 13, false);
         mh.setPadding(0, dp(6), 0, dp(2));
         root.addView(mh);
@@ -210,25 +220,26 @@ public class BluetoothActivity extends Activity {
         lastStatus = key;
         String sup = st.get("btsupported");
         if (sup == null) {
-            power.setText("宿主程序太旧，不支持在这里配对");
+            power.setText(L.t("宿主程序太旧，不支持在这里配对"));
             powerBtn.setVisibility(View.GONE);
-            status.setText("请先更新 VeraDroid；或回到 Kindle，在“设置 → 蓝牙设备”里配对。");
+            status.setText(L.t("请先更新 VeraDroid；或回到 Kindle，在“设置 › 蓝牙设备”里配对。"));
             return;
         }
         if (!"1".equals(sup)) {
-            power.setText("这台 Kindle 没有蓝牙");
+            power.setText(L.t("这台 Kindle 没有蓝牙"));
             powerBtn.setVisibility(View.GONE);
             return;
         }
         boolean on = "1".equals(st.get("bton"));
         set(power, on ? "蓝牙：已打开" : "蓝牙：已关闭");
-        ((android.widget.Button) powerBtn).setText(on ? "关闭" : "打开蓝牙");
+        ((android.widget.Button) powerBtn).setText(L.t(on ? "关闭" : "打开蓝牙"));
         powerBtn.setVisibility(View.VISIBLE);
         String m = st.get("btmap");
         int mi = 0;
         for (int i = 0; i < MAP_V.length; i++) if (MAP_V[i].equals(m)) mi = i;
         map.select(mi);
         swap.select("1".equals(st.get("btswap")) ? 1 : 0);
+        force.select("1".equals(st.get("btforce")) ? 1 : 0);
         String dev = st.get("btdev"), names = "";
         if (dev != null && dev.length() > 0) {
             for (String d : dev.split(",")) {
@@ -278,6 +289,7 @@ public class BluetoothActivity extends Activity {
     private void header(String s) {
         if (blk) {
             TextView h = Blocks.header(this, s);
+            h.setPadding(0, h.getPaddingTop(), 0, h.getPaddingBottom());   // 第二十八轮：这页的列表不在卡片里，组名不缩进，和下面的字左边对齐
             LinearLayout.LayoutParams lp = Blocks.gap(this, 12);
             lp.bottomMargin = dp(2);
             list.addView(h, lp);
@@ -339,19 +351,19 @@ public class BluetoothActivity extends Activity {
 
     // ---- 操作 ----
     private void updateScanBtn() {
-        if (scanBtn != null) scanBtn.setText(busy && "scan".equals(busyOp) ? "停止扫描" : "扫描");
+        if (scanBtn != null) scanBtn.setText(L.t(busy && "scan".equals(busyOp) ? "停止扫描" : "扫描"));
     }
 
     private void stopScan() {
         pendingCmd = null; pendingName = null; pendingMsg = null;
-        status.setText("正在停止扫描…");
+        status.setText(L.t("正在停止扫描…"));
         HostLink.cmd("bt stopscan");
     }
 
     private void scan() {
         Map<String, String> st = HostLink.kv(HostLink.CTL + "status");
-        if (st.get("btsupported") == null) { status.setText("宿主程序太旧，不支持扫描。请先更新 VeraDroid。"); return; }
-        if (!"1".equals(st.get("bton"))) { status.setText("蓝牙没有打开：先点上面的“打开蓝牙”。"); return; }
+        if (st.get("btsupported") == null) { status.setText(L.t("宿主程序太旧，不支持扫描。请先更新 VeraDroid。")); return; }
+        if (!"1".equals(st.get("bton"))) { status.setText(L.t("蓝牙没有打开：先点上面的“打开蓝牙”。")); return; }
         send("scan", null, "正在扫描附近的设备…（可直接点下方设备中断并连接）");
     }
 
@@ -369,18 +381,18 @@ public class BluetoothActivity extends Activity {
 
     private void send(String cmd, String name, String msg) {
         String[] p = cmd.split(" ");
-        if (p.length > 1 && !MAC.matcher(p[1]).matches()) { status.setText("设备地址不对"); return; }
+        if (p.length > 1 && !MAC.matcher(p[1]).matches()) { status.setText(L.t("设备地址不对")); return; }
         if (busy && System.currentTimeMillis() - busySince < (busySecs + 10) * 1000L) {
             if ("scan".equals(busyOp) && !"scan".equals(p[0])) {
                 // 扫描期间点击任意设备/开关：立即中断扫描并自动接着执行该操作
                 pendingCmd = cmd; pendingName = name; pendingMsg = msg;
-                status.setText("正在停止扫描，马上" + opName(p[0]) + (name != null && name.length() > 0 ? " " + name : "") + "…");
+                status.setText(L.t("正在停止扫描，马上" + opName(p[0]) + (name != null && name.length() > 0 ? " " + name : "") + "…"));
                 HostLink.cmd("bt stopscan");
                 handler.removeCallbacks(pendingFallback);
                 handler.postDelayed(pendingFallback, 2500);
                 return;
             }
-            status.setText("请等当前操作做完（" + opName(busyOp) + "）");
+            status.setText(L.t("请等当前操作做完（" + opName(busyOp) + "）"));
             return;
         }
         busy = true; busySince = System.currentTimeMillis(); busySecs = "scan".equals(p[0]) ? 18 : 45;
@@ -401,12 +413,12 @@ public class BluetoothActivity extends Activity {
         if (s > busySecs + 15) {   // 宿主一直没回：放弃等
             busy = false;
             updateScanBtn();
-            status.setText(opName(busyOp) + "没有回应。宿主程序可能太旧，或 Kindle 的蓝牙服务没响应。");
+            status.setText(L.t(opName(busyOp) + "没有回应。宿主程序可能太旧，或 Kindle 的蓝牙服务没响应。"));
             return;
         }
         if (s >= 3) {
-            String base = status.getText().toString().replaceAll("（已等 \\d+ 秒）$", "");
-            status.setText(base + "（已等 " + (s / 3 * 3) + " 秒）");
+            String base = status.getText().toString().replaceAll("\\s*[（(][^（()）]*\\d+[^（()）]*[)）]$", "");   // 界面可能已翻成英文 / 日文：去掉末尾任何带数字的括号
+            status.setText(L.t(base + "（已等 " + (s / 3 * 3) + " 秒）"));
         }
         handler.postDelayed(ticker, 3000);
     }
@@ -421,7 +433,7 @@ public class BluetoothActivity extends Activity {
         String name = nameOf(r.get("mac"));
         if ("running".equals(r.get("state"))) {
             // 宿主开始做了（或切到下一阶段，如配对后自动连接）：同步刷新计时起点与预计时长
-            if (!busy) { busy = true; busyOp = op; status.setText(opName(op) + "中…"); }
+            if (!busy) { busy = true; busyOp = op; status.setText(L.t(opName(op) + "中…")); }
             busySince = System.currentTimeMillis();
             busySecs = HostLink.num(r, "secs", busySecs);
             updateScanBtn();

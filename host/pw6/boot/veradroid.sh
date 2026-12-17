@@ -19,6 +19,40 @@ for n in $(ls /proc/$$/fd 2>/dev/null); do
     case "$n" in 0|1|2|*[!0-9]*) ;; *) eval "exec $n>&-" ;; esac
 done ;;
 esac
+# 快速恢复（性能）：从书库点进来、Android 冻着、命令监听活着并认 thaw：把恢复交给监听（它已经加载了全部库），这里什么库都不读。
+# 2 秒内没看到它开始恢复（监听卡住 / 老版本）就往下走原来的路；两边同时恢复由 $W/thawing 锁挡住。
+if [ "${1:-home}" = home ] && [ -z "$VERADROID_DETACHED" ] && [ -z "$VD_NO_FAST_THAW" ]; then
+    _fw=/dev/shm/veradroid; _fvd=$(cd "$(dirname "$0")/.." && pwd)
+    # 监听加载的脚本和磁盘上的一样才交给它（冻结期间更新过脚本就走原路，用新代码）
+    _fsig=$(ls -ln "$_fvd/boot/veradroid.sh" "$_fvd/boot/lib" 2>/dev/null | cksum | cut -d' ' -f1)
+    if [ -f $_fw/frozen ] && [ ! -d $_fw/thawing ] && [ -p $_fw/kfb/ctl/cmd ] && [ -s $_fw/cmd.tok ] && grep -qx "thaw $_fsig" $_fw/cmd.caps 2>/dev/null \
+       && kill -0 "$(cat $_fw/cmd.pid 2>/dev/null)" 2>/dev/null; then
+        _ft0=$(cut -d' ' -f1 /proc/uptime)
+        echo "$(cat $_fw/cmd.tok) thaw" > $_fw/kfb/ctl/cmd 2>/dev/null
+        _fi=0
+        while [ $_fi -lt 20 ]; do
+            { [ -d $_fw/thawing ] || [ ! -f $_fw/frozen ]; } && break
+            usleep 100000 2>/dev/null || sleep 1; _fi=$((_fi + 1))
+        done
+        if [ $_fi -lt 20 ]; then
+            echo "[$(date '+%Y-%m-%d %H:%M:%S') up=$_ft0] start requested (home), pid $$: android frozen, resumed by the command listener (fast thaw)" >> /mnt/base-us/veradroid/logs/start.log 2>/dev/null
+            exit 0
+        fi
+        echo "[$(date '+%Y-%m-%d %H:%M:%S') up=$_ft0] fast thaw: the command listener did not react in 2 s, starting the normal way" >> /mnt/base-us/veradroid/logs/start.log 2>/dev/null
+    fi
+fi
+# 先脱离启动环境、再加载库（性能）：以前先读完 25 个库（约 1.1 MB 的 shell）和设置，再 exec setsid 把自己重新跑一遍，
+# 每次点入口这 1.1 MB 都要解析两遍。脱离只需要 PATH 和一行 start.log，放在最前面。
+case "$1" in --in-ns|--in-chroot|--exit) ;; *)
+if [ -z "$VERADROID_DETACHED" ] && command -v setsid >/dev/null 2>&1 && command -v env >/dev/null 2>&1; then
+    PATH=/usr/bin:/bin:/usr/sbin:/sbin:$PATH; export PATH
+    echo 0 > /proc/$$/oom_score_adj 2>/dev/null
+    _vsl=/mnt/base-us/veradroid/logs/start.log; mkdir -p "${_vsl%/*}" 2>/dev/null
+    _vim=NOT-mounted; grep -q " /mnt/base-us/system/veradroid " /proc/mounts 2>/dev/null && _vim=mounted
+    echo "[$(date '+%Y-%m-%d %H:%M:%S') up=$(cut -d' ' -f1 /proc/uptime)] start requested (${1:-home}), pid $$, image $_vim" >> "$_vsl" 2>/dev/null
+    exec env -i VERADROID_DETACHED=1 PATH="$PATH" setsid sh "$0" "$@" </dev/null
+fi ;;
+esac
 umask 022
 VD=${VD:-$(cd "$(dirname "$0")/.." && pwd)}
 . "$VD/boot/lib/common.sh"
@@ -197,6 +231,9 @@ peer_edition_stop() {
 }
 peer_edition_stop
 
+# Android 还在（冻着 / 在跑）时的恢复，包成函数：书库入口发现冻着时直接交给命令监听（它已经加载了全部库）在那边调用，
+# 不用再起一个 sh 把 1.1 MB 的库读一遍（cmd.sh 的 thaw）。从这里调用时行为和以前一样：恢复完 exit 0，否则往下冷启动。
+vd_resume() {
 P=$(cat $W/pid 2>/dev/null)
 # 社区（KPW6 KUAL 越狱）：“不时出 bug 之后点启动就进不去系统，只能用更新脚本进”。更新脚本能进是因为它先完整 stop.sh、再冷启动；
 # 而“启动”看到 Android 还在（冻着或在跑）就只解冻 / 打开应用——那个 Android 要是已经坏了（system_server / surfaceflinger 没了、
@@ -212,9 +249,11 @@ android_unusable() { # 输出原因；能用时什么都不输出
     au_l=$(cat $FZ/cgroup.procs 2>/dev/null); [ -n "$au_l" ] || au_l=$(ns_pids 2>/dev/null)
     [ -n "$au_l" ] || return 0
     au_ss=; au_sf=; au_zy=
-    for au_p in $au_l; do
-        case "$(cat $au_pr/$au_p/comm 2>/dev/null)" in system_server) au_ss=1 ;; surfaceflinger) au_sf=1 ;; zygote|zygote64|main) au_zy=1 ;; esac
-    done
+    # 一次读完所有进程名（性能：以前每个进程起一个 cat，100 多个，解冻前要 0.4 秒）
+    au_cm=" $(for au_p in $au_l; do echo "$au_pr/$au_p/comm"; done | xargs cat 2>/dev/null | tr '\n' ' ') "
+    case "$au_cm" in *" system_server "*) au_ss=1 ;; esac
+    case "$au_cm" in *" surfaceflinger "*) au_sf=1 ;; esac
+    case "$au_cm" in *" zygote "*|*" zygote64 "*|*" main "*) au_zy=1 ;; esac
     if [ -n "$au_ss" ] && [ -n "$au_sf" ]; then rm -f $W/unusable.since; return 0; fi
     if [ -n "$au_zy" ] && [ ! -f $W/frozen ] && [ ! -f $W/saver_frozen ]; then
         au_now=$(cut -d. -f1 $au_pr/uptime 2>/dev/null); au_s=$(cat $W/unusable.since 2>/dev/null)
@@ -254,24 +293,26 @@ if [ -n "$P" ] && kill -0 $P 2>/dev/null; then
             if vd_lock_alive "$op"; then t "already thawing (pid $op), ignored"; framework_paused || vd_notice "VeraDroid 正在恢复，请稍候" "VeraDroid is resuming, please wait" 5; exit 0; fi
             t "stale thaw lock (pid ${op:-?}), taking over"
         fi
-        echo $$ > $W/thawing/pid
+        echo ${VD_SELF:-$$} > $W/thawing/pid
         trap 'rm -f $W/thawing/pid; rmdir $W/thawing 2>/dev/null' EXIT
         t "thaw requested"
         # 冻结期间积压的触摸丢掉；解冻后让容器整屏重画
         touch $X/ctl/sleep
-        framework_stop
+        framework_stop; perf_mark "thaw.b framework_stop"
         # Kindle OS 自动旋转（如 Scribe 2024）可能把 fb0/rotate 翻到 2：解冻回 Android 前归零，防止显示与触摸 180° 倒置
-        if [ -w /sys/class/graphics/fb0/rotate ] && [ "$(cat /sys/class/graphics/fb0/rotate 2>/dev/null | tr -dc '0-9')" = "2" ]; then
+        if type fb_rot_fix >/dev/null 2>&1; then fb_rot_fix "thaw"
+        elif [ -w /sys/class/graphics/fb0/rotate ] && [ "$(cat /sys/class/graphics/fb0/rotate 2>/dev/null | tr -dc '0-9')" = "2" ]; then
             echo 0 > /sys/class/graphics/fb0/rotate 2>/dev/null && t "thaw: reset fb0/rotate 2 -> 0"
         fi
-        input_grab
+        input_grab; perf_mark "thaw.b input_grab"
         android_thaw
+        type kvocab_sync >/dev/null 2>&1 && { kvocab_sync </dev/null >/dev/null 2>&1 & }   # 在 Kindle 里刚查过的词
         # 显示桥 / 触摸前端每次开机最多自动重启 3 次（watchdog.sh）：开着几天的 Android 用完了次数，屏幕就永远停住。解冻时重新计数，
         # 显示桥没了马上拉起来（不等看门狗的下一轮）
         rm -f $W/epd.restarts $W/input.restarts
         [ -x "$VD/bin/veradroid-epd" ] && ! alive $W/epd.pid && { t "thaw: display bridge was gone, starting it"; display_start; }
         perf_mark "thaw: android thawed"
-        type lock_reset_check >/dev/null 2>&1 && { lock_reset_check; lock_request; }
+        type lock_reset_check >/dev/null 2>&1 && { lock_reset_check; lock_request; }; perf_mark "thaw.b lock"
         rm -f $W/frozen
         # 解冻以后尽快整屏闪刷一次。以前：先用 fbink 画一屏“正在恢复”（整屏清屏 + 文字），固定 1 秒后再整屏重画 Android：
         # 两次整屏刷新，第一次刷新和固定的 1 秒都算在“再进 Android”里（perf/thaw，tools/bench 的 thaw.first_refresh）。
@@ -292,10 +333,10 @@ if [ -n "$P" ] && kill -0 $P 2>/dev/null; then
             perf_mark "thaw: desktop in front after $((i * 50 + 150)) ms"
         fi
         rm -f $X/ctl/sleep; ( epd_send FULL || { sleep 1; epd_send FULL; } ) &
-        start_helpers
+        perf_mark "thaw.b appprof/open"; start_helpers; perf_mark "thaw.b start_helpers"
         type cpu_gov_tune >/dev/null 2>&1 && cpu_gov_tune
         type cpu_boost_unwedge >/dev/null 2>&1 && cpu_boost_unwedge
-        type ktch_boost_sync >/dev/null 2>&1 && ktch_boost_sync
+        type ktch_boost_sync >/dev/null 2>&1 && ktch_boost_sync; perf_mark "thaw.b cpu tune"
         # 冻结期间 Kindle 上改了时区 / 12、24 小时制：告诉 Android（tz.sh，没变就什么都不做）
         ( sleep 3; tz_sync_live; time_format_apply ) </dev/null >>$LOG 2>&1 &
         type net_heal_kick >/dev/null 2>&1 && net_heal_kick thaw   # 冻着的时候 Kindle 的网络可能变了（network.sh）
@@ -320,6 +361,8 @@ if [ -n "$P" ] && kill -0 $P 2>/dev/null; then
     exit 0
     fi
 fi
+}
+vd_resume
 
 # 同一时间只允许一个启动流程。从这里到写出 $W/pid 要十几秒（慢机型更久）：这期间再点一次“启动”，
 # 第二个实例会判定“没在跑”，用 stop.sh --stale 杀掉正在启动的第一个，两个 Android 抢同一个 binder，
@@ -327,6 +370,10 @@ fi
 # 安装在替换文件时被打断（见 bootstrap.sh 的 install_recover）：能回退就回到安装前那一版，然后用那一版重新启动
 # 根目录里老版本留下的日志 / 标记 / 备份搬进 veradroid/（tidy.sh；很快，重复跑没有副作用）。要在下面看安装标记之前
 type vd_root_tidy >/dev/null 2>&1 && vd_root_tidy
+# 用户点了“回到上一版”（rollback.sh）：Android 停着，用这一版的脚本把程序和系统换回更新前那份，再用旧版的脚本启动
+if [ -f /mnt/base-us/veradroid/state/rollback.request ] && [ -z "$VD_RECOVERED" ] && type vd_rollback_run >/dev/null 2>&1; then
+    if vd_rollback_run; then VD_RECOVERED=1 exec sh "$VD/boot/veradroid.sh" "$@"; fi
+fi
 if [ -f /mnt/base-us/veradroid/state/install.incomplete ] && [ -z "$VD_RECOVERED" ]; then
     st=$(cat /mnt/base-us/veradroid/state/install.incomplete 2>/dev/null)
     if [ -n "$st" ] && [ -d "$SYS/host.bak.$st" ] && [ -d "$SYS/rootfs.bak.$st" ] && ! grep -q " $SYS/rootfs" /proc/mounts; then
@@ -481,6 +528,7 @@ weread_cache_guard() {
     return 0
 }
 tz_prepare
+type oomcap_prepare >/dev/null 2>&1 && oomcap_prepare
 zram_on
 slim_apply
 su_hide
@@ -513,6 +561,7 @@ start_helpers
 after_boot &
 echo $! > $W/afterboot.pid
 t "started"
+rm -f "$W/touchlock"   # 触摸锁不跨过重启（cmd.sh touchlock）
 vd_slog "started (container up, android booting)"
 exit 0
 }

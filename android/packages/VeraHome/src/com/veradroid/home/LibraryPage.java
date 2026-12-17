@@ -72,7 +72,7 @@ final class LibraryPage {
         searchRow.setGravity(Gravity.CENTER_VERTICAL);
         searchRow.setPadding(dp(16), dp(10), dp(8), dp(8));
         search = Ui.editText(a);
-        search.setHint("搜索书名、作者、应用");
+        search.setHint(L.t("搜索书名、作者、应用"));
         search.setHintTextColor(Color.BLACK);
         search.setTextColor(Color.BLACK);
         search.setSingleLine(true);
@@ -173,7 +173,16 @@ final class LibraryPage {
     private int cols() { return 3; }
     private int gap() { return dp(10); }
     private int side() { return dp(14); }
-    private int cellW() { return (a.getResources().getDisplayMetrics().widthPixels - 2 * side() - (cols() - 1) * gap()) / cols(); }
+    private int fullCellW() { return (a.getResources().getDisplayMetrics().widthPixels - 2 * side() - (cols() - 1) * gap()) / cols(); }
+    /** 按宽度排只放得下一行时（顶上多了书架 / 筛选行、界面调大），把封面缩窄一点凑出两行六本（#378：PW6 上一页只剩一行三本）。最多缩到四分之三宽。 */
+    private int cellW() {
+        int w = fullCellW(), h = contentHeight() - gap();
+        if (h / (w * 135 / 100 + gap()) >= 2) return w;
+        int two = (h / 2 - gap()) * 100 / 135 - 2;
+        return two >= w * 3 / 4 ? Math.min(w, two) : w;
+    }
+    /** 封面缩窄后左右留白加大，网格居中 */
+    private int gridSide() { return (a.getResources().getDisplayMetrics().widthPixels - cols() * cellW() - (cols() - 1) * gap()) / 2; }
     /** 一页放几行封面：封面按 2:3，放不下整行时允许压扁到 1:1.35（居中裁切），这样 6 寸屏上正好两行六本，和 Kindle 一样。 */
     private int gridRows() { return Math.max(1, (contentHeight() - gap()) / (cellW() * 135 / 100 + gap())); }
     private int cellH() { return Math.min(cellW() * 3 / 2, (contentHeight() - gap()) / gridRows() - gap()); }
@@ -222,8 +231,8 @@ final class LibraryPage {
         renderedVersion = Lib.version();
 
         String shelfNow = Lib.activeShelf(a);
-        filterBtn.setText(shelfNow.length() > 0 ? "书单：" + shelfNow : "筛选：" + FILTERS[filter]);
-        sortBtn.setText("排序：" + SORTS[sort]);
+        filterBtn.setText(L.t(shelfNow.length() > 0 ? "书单：" + shelfNow : "筛选：" + FILTERS[filter]));
+        sortBtn.setText(L.t("排序：" + SORTS[sort]));
         viewIcon.setKind(view == 0 ? Icons.Kind.LIST : Icons.Kind.GRID);
         String count = searching ? (query.length() == 0 ? "输入书名、作者或应用名" : "找到 " + total + " 项") : "共 " + shown.size() + " 本";
         if (!count.equals(String.valueOf(countLabel.getText()))) countLabel.setText(count);
@@ -236,10 +245,27 @@ final class LibraryPage {
         int from = page * per, to = Math.min(total, from + per);
         if (total == 0) {
             boolean klibSkip = "1".equals(HostLink.kv(HostLink.KFB + "ctl/status").get("klibskip"));
-            String msg = searching ? (query.length() == 0 ? "" : "没有找到。")
-                : Lib.isEmpty() ? ("还没有书。\n\n点右上角菜单里的“手机管理”，用手机或电脑把书传进来；\n也可以把书放进 Kindle 的 documents 文件夹。"
-                    + (klibSkip ? "\n\n（实验机型默认未挂载 Kindle 原机书库以保护原机书籍；如需查看，可在「设置 → 系统与性能 → 挂载 Kindle 原机书库」选择「只读挂载」并重启 Android）" : ""))
-                : "没有符合筛选条件的书。";
+            if (!searching && Lib.isEmpty()) {
+                // 第十三轮：空书库不再是三行说明，一个图标 + 一句话 + 下一步的按钮（传书；Kindle 书库没挂上时多一个“打开 Kindle 书库”）
+                LinearLayout e = Blocks.empty(a, Icons.Kind.BOOK, "还没有书", null, false);
+                e.setPadding(dp(32), dp(56), dp(32), 0);
+                TextView xfer = Blocks.button(a, "传书进来", true, new View.OnClickListener() { @Override public void onClick(View v) {
+                    a.startActivity(new android.content.Intent(a, TransferActivity.class).addFlags(android.content.Intent.FLAG_ACTIVITY_NO_ANIMATION));
+                    a.overridePendingTransition(0, 0);
+                } });
+                LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(dp(260), ViewGroup.LayoutParams.WRAP_CONTENT);
+                bp.topMargin = dp(24);
+                e.addView(xfer, bp);
+                if (klibSkip) {
+                    TextView kl = Blocks.button(a, "打开 Kindle 书库", false, new View.OnClickListener() { @Override public void onClick(View v) { a.openCat(HomeActivity.CAT_SYS); } });
+                    LinearLayout.LayoutParams kp = new LinearLayout.LayoutParams(dp(260), ViewGroup.LayoutParams.WRAP_CONTENT);
+                    kp.topMargin = dp(12);
+                    e.addView(kl, kp);
+                }
+                content.addView(e, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+                return;
+            }
+            String msg = searching ? (query.length() == 0 ? "" : "没有找到。") : "没有符合筛选条件的书。";
             TextView empty = Ui.text(a, msg, 18, false);
             empty.setGravity(Gravity.CENTER);
             empty.setPadding(dp(32), dp(48), dp(32), 0);
@@ -254,7 +280,7 @@ final class LibraryPage {
             }
         } else {
             int c = cols(), cw = cellW(), ch = cellH();
-            content.setPadding(side(), gap(), side(), 0);
+            content.setPadding(gridSide(), gap(), gridSide(), 0);
             LinearLayout row = null;
             for (int i = from; i < to; i++) {
                 if ((i - from) % c == 0) {

@@ -60,10 +60,10 @@ public class WifiActivity extends Activity {
 
         LinearLayout hd = new LinearLayout(this);
         hd.setOrientation(LinearLayout.HORIZONTAL); hd.setGravity(Gravity.CENTER_VERTICAL);
-        hd.addView(Icons.bar(this, Icons.Kind.BACK, 28, new View.OnClickListener() {
+        hd.addView(Icons.bar(this, Icons.Kind.BACK, Blocks.CLASSIC_BACK, new View.OnClickListener() {
             @Override public void onClick(View v) { finish(); }
         }));
-        TextView t = Ui.text(this, "Wi-Fi 网络", 24, true); t.setPadding(dp(10), 0, 0, 0);
+        TextView t = Ui.text(this, "Wi-Fi 网络", Blocks.CLASSIC_TITLE, true); t.setPadding(dp(10), 0, 0, 0);
         hd.addView(t, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         hd.addView(Ui.button(this, "附近的网络", 16, false, new View.OnClickListener() {
             @Override public void onClick(View v) { scan(); }
@@ -74,8 +74,8 @@ public class WifiActivity extends Activity {
         root.addView(hd);
         root.addView(Ui.rule(this, 2, Color.BLACK));
 
-        TextView hint = Ui.text(this, "下面是在 Kindle 上连过并保存的网络，点一个就切换过去。要连新的网络，点“附近的网络”，选一个输入密码。", 14, false);
-        hint.setTextColor(Color.DKGRAY); hint.setPadding(0, dp(8), 0, dp(4));
+        TextView hint = Ui.text(this, "已保存的网络，点一个就切换；新网络点右上角“附近的网络”", 14, false);
+        hint.setTextColor(Color.BLACK); hint.setPadding(0, dp(8), 0, dp(4));
         root.addView(hint);
         status = Ui.text(this, LOADING, 15, false); status.setPadding(0, dp(6), 0, dp(6));
         root.addView(status);
@@ -110,7 +110,7 @@ public class WifiActivity extends Activity {
         LinearLayout body = new LinearLayout(this);
         body.setOrientation(LinearLayout.VERTICAL);
         body.setPadding(dp(16), 0, dp(16), 0);
-        TextView hint = Ui.text(this, "下面是在 Kindle 上连过并保存的网络，点一个就切换过去。要连新的网络，点右上角“附近”，选一个输入密码。", 13, false);
+        TextView hint = Ui.text(this, "已保存的网络，点一个就切换；新网络在右上角“附近”", 13, false);   // 第十五轮：一句话，不再两行说明
         body.addView(hint);
         status = Ui.text(this, LOADING, 15, true);
         status.setPadding(0, dp(8), 0, dp(8));
@@ -175,7 +175,7 @@ public class WifiActivity extends Activity {
         if (m.isEmpty()) return;
         String name = unhex(m.get("essid"));
         if (name == null) name = pending == null ? "" : pending;
-        if ("1".equals(m.get("ok"))) status.setText("已连接：" + name);
+        if ("1".equals(m.get("ok"))) status.setText(L.t("已连接：" + name));
         else {
             String e = m.get("error");
             boolean fresh = newNet != null && newNet.equals(name);
@@ -189,8 +189,8 @@ public class WifiActivity extends Activity {
                 : "not saved".equals(e) ? "Kindle 里没有这个已保存的网络"
                 : "网络名里有特殊字符，请在 Kindle 设置里连接";
             String back = unhex(m.get("restored")), kept = unhex(m.get("kept"));
-            status.setText("连接 " + name + " 失败：" + why + (back != null && back.length() > 0 ? "。已回到原来的网络 " + back + "。"
-                : kept != null && kept.length() > 0 ? "。仍连着原来的网络 " + kept + "。" : "。"));
+            status.setText(L.t("连接 " + name + " 失败：" + why + (back != null && back.length() > 0 ? "。已回到原来的网络 " + back + "。"
+                : kept != null && kept.length() > 0 ? "。仍连着原来的网络 " + kept + "。" : "。")));
         }
         pending = null; newNet = null;
     }
@@ -256,7 +256,7 @@ public class WifiActivity extends Activity {
                 @Override public void onClick(View v) { connect(n); }
             });
             list.addView(r);
-            list.addView(Ui.rule(this, 1, Color.LTGRAY));
+            list.addView(Ui.rule(this, 1, Color.BLACK));
         }
     }
 
@@ -267,14 +267,14 @@ public class WifiActivity extends Activity {
     private Runnable scanTimeout;
 
     private void scan() {
-        if (pending != null) { status.setText("正在切换到 " + pending + "，请稍等…"); return; }
+        if (pending != null) { status.setText(L.t("正在切换到 " + pending + "，请稍等…")); return; }
         scanning = true;
         if (scanTimeout != null) handler.removeCallbacks(scanTimeout);
-        status.setText("正在搜索附近的网络…（几秒钟）");
+        status.setText(L.t("正在搜索附近的网络…（几秒钟）"));
         new java.io.File(HostLink.CTL + "wifi.scan").delete();
         HostLink.cmd("wifiscan");
         scanTimeout = new Runnable() { @Override public void run() {
-            if (scanning && !isFinishing()) { scanning = false; status.setText("没有搜到附近的网络（Wi-Fi 是不是关着？）"); }
+            if (scanning && !isFinishing()) { scanning = false; status.setText(L.t("没有搜到附近的网络（Wi-Fi 是不是关着？）")); }
         } };
         handler.postDelayed(scanTimeout, 15000);
     }
@@ -287,7 +287,12 @@ public class WifiActivity extends Activity {
             String[] f = l.split("\t", 5);
             if (f.length == 5 && f[4].length() > 0) nets.add(f);
         }
-        if (nets.isEmpty()) { status.setText("附近没有搜到网络。"); return; }
+        if (nets.isEmpty()) {
+            status.setText(L.t("附近没有搜到网络。隐藏的网络（不广播名字）请手动输入。"));
+            new VeraDialog.Builder(this).title("附近没有搜到网络").message("要连接隐藏的网络（不广播名字），可以手动输入网络名和密码。")
+                .positive("手动输入", new Runnable() { @Override public void run() { askManual(); } }).negative("取消", null).show();
+            return;
+        }
         status.setText("");
         String[] labels = new String[nets.size()];
         for (int i = 0; i < labels.length; i++) {
@@ -305,28 +310,44 @@ public class WifiActivity extends Activity {
                 if ("y".equals(f[0]) || !"y".equals(f[1])) connect(f[4]);
                 else askPassword(f[4], f[3]);
             }
-        }).negative("取消", null).show();
+        }).positive("手动输入网络名", new Runnable() { @Override public void run() { askManual(); } }).negative("取消", null).show();
+    }
+
+    /** 隐藏网络（不广播名字，扫描里看不到）：手动输入网络名，再走输密码那一步（宿主没扫到它也会建配置去连）。 */
+    private void askManual() {
+        final android.widget.EditText in = Ui.editText(this);
+        in.setSingleLine(true);
+        in.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD);
+        in.setHint(L.t("网络名（区分大小写）"));
+        new VeraDialog.Builder(this).title("手动输入网络").message("输入隐藏网络的名字，下一步输密码。只支持 WPA / WPA2 加密的网络。")
+            .view(in).negative("取消", null).positive("下一步", new Runnable() { @Override public void run() {
+                String name = in.getText().toString().trim();
+                if (name.length() == 0) { status.setText(L.t("网络名不能为空")); return; }
+                if (hex(name) == null) { status.setText(L.t("这个网络名太长或含有特殊字符，无法连接")); return; }
+                if (name.equals(current)) { status.setText(L.t("已经连着 " + name)); return; }
+                askPassword(name, "WPA");
+            } }).show();
     }
 
     private void askPassword(final String name, String mgmt) {
-        if (mgmt != null && mgmt.toUpperCase(java.util.Locale.US).contains("WEP")) { status.setText(name + " 用的是 WEP 加密，请在 Kindle 设置里连接"); return; }
+        if (mgmt != null && mgmt.toUpperCase(java.util.Locale.US).contains("WEP")) { status.setText(L.t(name + " 用的是 WEP 加密，请在 Kindle 设置里连接")); return; }
         final android.widget.EditText in = Ui.editText(this);
         in.setSingleLine(true);
         // 墨水屏上看不见输入的字很容易输错：密码直接显示（Kindle 自己的“显示密码”也是这样）
         in.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD);
-        in.setHint("密码");
+        in.setHint(L.t("密码"));
         new VeraDialog.Builder(this).title("连接 " + name).message("输入这个网络的密码。连上以后 Kindle 会把它存为已保存的网络（密码不上传）。")
             .view(in).negative("取消", null).positive("连接", new Runnable() { @Override public void run() {
-                if (pending != null) { status.setText("正在切换到 " + pending + "，请稍等…"); return; }
+                if (pending != null) { status.setText(L.t("正在切换到 " + pending + "，请稍等…")); return; }
                 final String pw = in.getText().toString();
                 int pwBytes = 0;
                 try { pwBytes = pw.getBytes("UTF-8").length; } catch (Exception ignored) { pwBytes = pw.length(); }
-                if (pwBytes < 8 || pwBytes > 63) { status.setText("密码要 8–63 个字节"); return; }
-                if (pw.indexOf('"') >= 0 || pw.indexOf('\\') >= 0) { status.setText("密码里有英文引号 \" 或反斜杠 \\：这种密码请在 Kindle 设置里连接"); return; }
+                if (pwBytes < 8 || pwBytes > 63) { status.setText(L.t("密码要 8–63 个字节")); return; }
+                if (pw.indexOf('"') >= 0 || pw.indexOf('\\') >= 0) { status.setText(L.t("密码里有英文引号 \" 或反斜杠 \\：这种密码请在 Kindle 设置里连接")); return; }
                 final String hn = hex(name);
-                if (hn == null) { status.setText("这个网络名太长或含有特殊字符，无法连接"); return; }
+                if (hn == null) { status.setText(L.t("这个网络名太长或含有特殊字符，无法连接")); return; }
                 pending = name; newNet = name;
-                status.setText("正在连接 " + name + "…（最多 40 秒）");
+                status.setText(L.t("正在连接 " + name + "…（最多 40 秒）"));
                 new Thread(new Runnable() { @Override public void run() {
                     String hp = hexAny(pw);
                     byte[] r = HostReq.run(WifiActivity.this, "wifipsk", hn, hp, 15000);
@@ -338,8 +359,8 @@ public class WifiActivity extends Activity {
                         if (isFinishing()) return;
                         if (!ok) {
                             pending = null; newNet = null;
-                            if (err != null && err.length() > 0) status.setText("密码未能保存（" + err + "），请检查后重试");
-                            else status.setText("没能把密码交给系统（宿主没有回应），请再试一次");
+                            if (err != null && err.length() > 0) status.setText(L.t("密码未能保存（" + err + "），请检查后重试"));
+                            else status.setText(L.t("没能把密码交给系统（宿主没有回应），请再试一次"));
                             return;
                         }
                         sendConnect(name, hn);
@@ -357,11 +378,11 @@ public class WifiActivity extends Activity {
     }
 
     private void connect(String name) {
-        if (pending != null) { status.setText("正在切换到 " + pending + "，请稍等…"); return; }
+        if (pending != null) { status.setText(L.t("正在切换到 " + pending + "，请稍等…")); return; }
         String hex = hex(name);
-        if (hex == null) { status.setText("这个网络名太长或含有特殊字符，无法切换"); return; }
+        if (hex == null) { status.setText(L.t("这个网络名太长或含有特殊字符，无法切换")); return; }
         pending = name;
-        status.setText("正在切换到 " + name + "…（最多 40 秒）");
+        status.setText(L.t("正在切换到 " + name + "…（最多 40 秒）"));
         sendConnect(name, hex);
     }
 
@@ -373,7 +394,7 @@ public class WifiActivity extends Activity {
             @Override public void run() {
                 if (isFinishing() || pending == null || !pending.equals(asked)) return;
                 pending = null;
-                status.setText("切换到 " + asked + " 没有回音，可以再试一次");
+                status.setText(L.t("切换到 " + asked + " 没有回音，可以再试一次"));
             }
         }, 90000);
     }

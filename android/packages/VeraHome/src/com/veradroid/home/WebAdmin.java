@@ -156,6 +156,7 @@ final class WebAdmin {
         if (p.equals("/api/bt/set")) { Transfer.json(out, 200, btSet(b.optString("key"), b.optString("value"))); return true; }
         if (p.equals("/api/sys/clipboard")) { Transfer.json(out, 200, clipboard(b.optString("text"))); return true; }
         if (p.equals("/api/sys/refresh")) { HostLink.cmd("clear"); Transfer.json(out, 200, Transfer.obj("ok", true)); return true; }
+        if (p.equals("/api/sys/page")) { HostLink.cmd("pagekey " + ("prev".equals(b.optString("dir")) ? 0 : 1)); Transfer.json(out, 200, Transfer.obj("ok", true)); return true; }   // 翻页遥控
         if (p.equals("/api/sys/restart") || p.equals("/api/sys/exit")) {
             final String cmd = p.endsWith("restart") ? "restart" : "exit";
             Transfer.json(out, 200, Transfer.obj("ok", true));
@@ -1001,6 +1002,40 @@ final class WebAdmin {
     private static final java.util.concurrent.atomic.AtomicBoolean SHOTTING = new java.util.concurrent.atomic.AtomicBoolean(false);
 
     /** Capture current screen via host wa_shot (/dev/fb0 8-bit gray or 32-bit BGRA, or PNG) and encode to PNG bytes. */
+    /** 8 位灰度（或 BGRA 转 RGB）PNG，逐行压缩，只占输出大小的内存 */
+    static byte[] grayPng(byte[] raw, int off, int w, int h, int stride, boolean bgra) throws java.io.IOException {
+        ByteArrayOutputStream bo = new ByteArrayOutputStream(Math.max(4096, w * h / 4));
+        java.io.DataOutputStream d = new java.io.DataOutputStream(bo);
+        d.write(new byte[] { (byte) 0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n' });
+        ByteArrayOutputStream ih = new ByteArrayOutputStream();
+        java.io.DataOutputStream di = new java.io.DataOutputStream(ih);
+        di.writeInt(w); di.writeInt(h); di.write(8); di.write(bgra ? 2 : 0); di.write(0); di.write(0); di.write(0);
+        pngChunk(d, "IHDR", ih.toByteArray());
+        ByteArrayOutputStream id = new ByteArrayOutputStream(Math.max(4096, w * h / 4));
+        java.util.zip.Deflater def = new java.util.zip.Deflater(6);
+        java.util.zip.DeflaterOutputStream z = new java.util.zip.DeflaterOutputStream(id, def, 65536);
+        byte[] row = new byte[1 + w * (bgra ? 3 : 1)];
+        for (int y = 0; y < h; y++) {
+            int p = off + y * stride;
+            row[0] = 0;
+            if (bgra) for (int x = 0, q = 1; x < w; x++, p += 4) { row[q++] = raw[p + 2]; row[q++] = raw[p + 1]; row[q++] = raw[p]; }
+            else System.arraycopy(raw, p, row, 1, w);
+            z.write(row);
+        }
+        z.finish(); def.end();
+        pngChunk(d, "IDAT", id.toByteArray());
+        pngChunk(d, "IEND", new byte[0]);
+        d.flush();
+        return bo.toByteArray();
+    }
+
+    private static void pngChunk(java.io.DataOutputStream d, String type, byte[] data) throws java.io.IOException {
+        byte[] t = type.getBytes("US-ASCII");
+        java.util.zip.CRC32 c = new java.util.zip.CRC32();
+        c.update(t); c.update(data);
+        d.writeInt(data.length); d.write(t); d.write(data); d.writeInt((int) c.getValue());
+    }
+
     static byte[] capturePng(Context ctx) {
         byte[] raw = HostReq.run(ctx, "shot", null, null, 20000);
         if (raw == null) return null;
@@ -1018,16 +1053,9 @@ final class WebAdmin {
                 if (w > 0 && hh > 0 && w * (c32 ? 4 : 1) <= stride && w <= 4096 && hh <= 4096 && off < raw.length) {
                     hh = Math.min(hh, (raw.length - off) / stride);
                     if (hh <= 0) return null;
-                    int[] px = new int[w * hh];
-                    for (int y = 0; y < hh; y++) {
-                        int row = off + y * stride;
-                        if (c32) for (int x = 0; x < w; x++) { int q = row + x * 4; px[y * w + x] = 0xff000000 | ((raw[q + 2] & 0xff) << 16) | ((raw[q + 1] & 0xff) << 8) | (raw[q] & 0xff); }
-                        else for (int x = 0; x < w; x++) { int g = raw[row + x] & 0xff; px[y * w + x] = 0xff000000 | (g << 16) | (g << 8) | g; }
-                    }
-                    Bitmap bm = Bitmap.createBitmap(px, w, hh, Bitmap.Config.ARGB_8888);
-                    ByteArrayOutputStream bo = new ByteArrayOutputStream();
-                    try { bm.compress(Bitmap.CompressFormat.PNG, 100, bo); } finally { bm.recycle(); }
-                    return bo.toByteArray();
+                    // 直接从原始帧逐行编码 PNG（灰度 / RGB），不再先建 int[] + Bitmap：Scribe 1860x2480 那样要多占 37 MB 堆，
+                    // 桌面进程内存不够就截图失败（#300 KS2）
+                    return grayPng(raw, off, w, hh, stride, c32);
                 }
             } catch (Throwable ignored) { }
         }

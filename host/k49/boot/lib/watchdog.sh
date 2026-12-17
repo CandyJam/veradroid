@@ -361,6 +361,7 @@ bat_poke_tick() {
     bp_l=$(lipc-get-prop com.lab126.powerd battLevel 2>/dev/null)
     bp_cg=$(lipc-get-prop com.lab126.powerd isCharging 2>/dev/null)
     type status_batt_write >/dev/null 2>&1 && status_batt_write "$bp_l" "$bp_cg"
+    type batmirror_update >/dev/null 2>&1 && batmirror_update "$bp_l" "$bp_cg"
     bp_st=
     for bp_d in ${BAT_PS_DIR:-/sys/class/power_supply}/*; do
         [ "$(cat $bp_d/type 2>/dev/null)" = Battery ] && [ -r $bp_d/status ] && { bp_st=1; break; }

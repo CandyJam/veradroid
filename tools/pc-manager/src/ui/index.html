@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'">
+<title>VeraDroid 电脑助手</title>
+<link rel="stylesheet" href="style.css">
+<script src="i18n.js"></script>
+</head>
+<body>
+<aside class="side">
+  <div class="brand"><span class="logo">V</span><div><b>VeraDroid</b><small>电脑助手</small></div></div>
+  <nav id="nav">
+    <div class="ng">开始</div>
+    <a data-page="home" class="on"><i>⌂</i>我的 Kindle</a>
+    <a data-page="health"><i>✓</i>体检</a>
+    <a data-page="jb"><i>★</i>一键越狱</a>
+    <a data-page="install"><i>↓</i>安装 / 更新</a>
+    <div class="ng">书与阅读</div>
+    <a data-page="books"><i>+</i>传书</a>
+    <a data-page="library"><i>≡</i>书库整理</a>
+    <a data-page="progress"><i>%</i>阅读进度</a>
+    <a data-page="notes"><i>✎</i>笔记导出</a>
+    <a data-page="dict"><i>字</i>词典</a>
+    <div class="ng">个性化</div>
+    <a data-page="saver"><i>▣</i>屏保</a>
+    <a data-page="fonts"><i>A</i>字体</a>
+    <a data-page="apps"><i>◆</i>应用</a>
+    <div class="ng">维护</div>
+    <a data-page="backup"><i>⇅</i>备份与恢复</a>
+    <a data-page="wifi"><i>≈</i>无线管理</a>
+    <a data-page="help"><i>?</i>遇到问题</a>
+  </nav>
+  <a class="side-update" id="sideUpdate" hidden></a>
+  <div class="side-status" id="sideStatus">未连接</div>
+  <select class="side-lang" id="langSel" aria-label="Language">
+    <option value="auto">Auto</option><option value="zh">简体中文</option><option value="en">English</option><option value="ja">日本語</option>
+  </select>
+</aside>
+
+<main>
+  <!-- 首页 -->
+  <section class="page on" id="page-home">
+    <h1>我的 Kindle</h1>
+    <div id="homeBody"></div>
+  </section>
+
+  <!-- 越狱 -->
+  <section class="page" id="page-jb">
+    <h1>一键越狱向导</h1>
+    <div id="jbBody"></div>
+  </section>
+
+  <!-- 安装 -->
+  <section class="page" id="page-install">
+    <h1>安装 / 更新 VeraDroid</h1>
+    <div id="installBody"></div>
+  </section>
+
+  <!-- 传书 -->
+  <section class="page" id="page-books">
+    <h1>传书</h1>
+    <div id="booksBody"></div>
+  </section>
+
+  <!-- 进度 -->
+  <section class="page" id="page-progress">
+    <h1>阅读进度</h1>
+    <div id="progressBody"></div>
+  </section>
+
+  <!-- 无线 -->
+  <section class="page" id="page-wifi">
+    <h1>无线管理（不用数据线）</h1>
+    <div id="wifiBody"></div>
+  </section>
+
+  <section class="page" id="page-health">
+    <h1>体检</h1>
+    <div id="healthBody"></div>
+  </section>
+
+  <section class="page" id="page-library">
+    <h1>书库整理</h1>
+    <div id="libraryBody"></div>
+  </section>
+
+  <section class="page" id="page-notes">
+    <h1>笔记导出</h1>
+    <div id="notesBody"></div>
+  </section>
+
+  <section class="page" id="page-dict">
+    <h1>词典</h1>
+    <div id="dictBody"></div>
+  </section>
+
+  <section class="page" id="page-saver">
+    <h1>屏保</h1>
+    <div id="saverBody"></div>
+  </section>
+
+  <section class="page" id="page-fonts">
+    <h1>字体</h1>
+    <div id="fontsBody"></div>
+  </section>
+
+  <section class="page" id="page-apps">
+    <h1>应用</h1>
+    <div id="appsBody"></div>
+  </section>
+
+  <section class="page" id="page-backup">
+    <h1>备份与恢复</h1>
+    <div id="backupBody"></div>
+  </section>
+
+  <!-- 帮助 -->
+  <section class="page" id="page-help">
+    <h1>遇到问题</h1>
+    <div class="card">
+      <h2>一键收集日志</h2>
+      <p>插上数据线后点下面的按钮，会把 Kindle 上 VeraDroid 的安装和运行日志打包成一个 zip 放到<b>桌面</b>，把它发给维护者（官网“反馈”或 QQ 群）就行。</p>
+      <p class="muted">只收集 <code>veradroid/logs</code> 等日志文件夹和几个状态文件，不包含你的书和书名。</p>
+      <button class="btn big" id="btnLogs">收集日志到桌面</button>
+      <div id="logsStatus" class="status"></div>
+    </div>
+    <div class="card">
+      <h2>常见问题</h2>
+      <details><summary>插上线没反应 / 一直显示“请连接 Kindle”</summary>
+        <ul>
+          <li>换一根能传数据的线（有些线只能充电），直接插电脑，不要经过扩展坞。</li>
+          <li>Kindle 要先解锁屏幕。老机型插上后屏幕会显示“USB 驱动器模式”。</li>
+          <li>Mac：请关掉 Android File Transfer、OpenMTP、“图像捕捉”等可能占用 Kindle 的程序，再拔插一次。</li>
+          <li>Windows：资源管理器里能看到“Kindle”才行；看不到就换 USB 口或重启电脑。</li>
+        </ul></details>
+      <details><summary>书库里看不到“VeraDroid 安装”</summary>
+        <ul>
+          <li>Kindle 需要先越狱，并且书库能显示 .sh 脚本（装了 sh_integration）。没越狱请先用左边的“一键越狱”向导，或看官网的越狱教程。</li>
+          <li>老越狱（KUAL）书库不显示脚本：请看官网安装页的“KUAL 扩展”方式。</li>
+          <li>拔线后等十几秒，书库才会刷新出来。</li>
+        </ul></details>
+      <details><summary>点了安装没反应、一闪而过</summary>
+        <ul>
+          <li>安装要联网：先让 Kindle 连上 Wi-Fi。</li>
+          <li>老机型的安装脚本要点两次：第一次只显示提示，10 秒后、2 分钟内再点一次。</li>
+          <li>还是不行：插回数据线，在这里“收集日志”发给维护者。</li>
+        </ul></details>
+      <details><summary>装完卡住、黑屏</summary>
+        <ul><li>长按电源键 40 秒强制重启，就能回到原来的 Kindle。之后插线收集日志反馈。</li></ul></details>
+      <p class="links"><a data-url="https://veradroid.wenjin.jp/install">官网安装教程</a><a data-url="https://veradroid.wenjin.jp/guide">使用说明</a><a data-url="https://veradroid.wenjin.jp/guide/docs/jailbreak">越狱指南</a><a data-url="https://veradroid.wenjin.jp/feedback">提交反馈</a></p>
+    </div>
+  </section>
+</main>
+
+<div class="modal" id="modal"><div class="modal-box"><h3 id="mTitle"></h3><div id="mBody"></div><div class="modal-btns" id="mBtns"></div></div></div>
+<div class="toast" id="toast"></div>
+<script src="app.js"></script>
+<script src="tools.js"></script>
+</body>
+</html>

@@ -299,8 +299,8 @@ mem_fg() {
     fi
     [ "$mf_locked" = 1 ] && memfg_unlock
     [ "$mf_changed" = 1 ] || return 0
-    wifi_idle_wake
-    [ "$mf_new" = home ] && { rm -f $W/memkeep.t; mem_keep_tick; }
+    # 不在打开应用的关键路径上（性能）：Wi-Fi 闲置唤醒（几次 lipc，最多等数秒）和桌面驻留检查放后台
+    ( wifi_idle_wake; [ "$mf_new" = home ] && { rm -f $W/memkeep.t; mem_keep_tick; } ) </dev/null >/dev/null 2>&1 3>&- &
     if [ "$mf_sched" = 1 ]; then
         ( sleep "${BG_FREEZE_DELAY:-15}"; bg_freeze_sweep ) </dev/null >/dev/null 2>&1 &
     fi
@@ -488,4 +488,20 @@ wifi_idle_wake() {
     rm -f $W/wifi.idleoff $W/wifi.idle
     type wifi_set >/dev/null 2>&1 && wifi_set 1 && { t "wifi: back on (app switch after idle off)"; _wifi_status_sync; }
     return 0
+}
+
+# 微信读书后台少被系统杀（性能，打开应用提速）：框架补丁 EinkConfig.oomCap 读 persist.vd.oomcap（"包:adj,..."，新进程建立时生效），
+# 给它封顶 700（上一个应用档）。离开前台后不再落到 900+ 的缓存档，只有内存很紧（lmkd 300 档）时才杀，再点开基本是热启动
+# （冷启动 4–9 秒 → 不到 1 秒）。OOM_CAP=none 关掉；OOM_CAP=“包:adj,...”自定。开机前写进 /data/property（init 读）。
+oomcap_prepare() {
+    case "${OOM_CAP:-auto}" in
+        auto) _oc="com.veradroid.ime:200,com.tencent.weread.eink:700,com.tencent.weread:700" ;;
+        *[!A-Za-z0-9._:,]*) _oc="com.veradroid.ime:200" ;;
+        *) _oc=$OOM_CAP ;;
+    esac
+    mkdir -p $SYS/data/property 2>/dev/null
+    [ "$(cat $SYS/data/property/persist.vd.oomcap 2>/dev/null)" = "$_oc" ] && return 0
+    [ -d $SYS/data/property/persist.vd.oomcap ] && rmdir $SYS/data/property/persist.vd.oomcap 2>/dev/null
+    printf '%s' "$_oc" > $SYS/data/property/persist.vd.oomcap && chmod 600 $SYS/data/property/persist.vd.oomcap
+    t "oomcap: $_oc"
 }

@@ -104,6 +104,17 @@ final class BlocksFiles {
         return new String[][] { { "Books（内部存储）", Transfer.BOOKS }, { "下载", "/data/media/0/Download" }, { "Kindle 书库", Transfer.KINDLE } };
     }
 
+    private View link(Icons.Kind k, String s) {
+        LinearLayout l = new LinearLayout(a);
+        l.setGravity(Gravity.CENTER_VERTICAL);
+        l.setMinimumHeight(dp(44));
+        LinearLayout.LayoutParams ip = Blocks.lp(dp(18), dp(18));
+        ip.rightMargin = dp(8);
+        l.addView(new Icons.IconView(a, k), ip);
+        l.addView(Ui.text(a, s, 15, false));
+        return l;
+    }
+
     View build() {
         LinearLayout pg = new LinearLayout(a);
         pg.setOrientation(LinearLayout.VERTICAL);
@@ -113,18 +124,18 @@ final class BlocksFiles {
         pg.addView(head);
         LinearLayout box = new LinearLayout(a);
         box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(dp(16), 0, dp(16), dp(6));
+        box.setPadding(dp(20), 0, dp(18), dp(6));
         segBar = new Blocks.SegBar(a, SEGS, seg, new Blocks.SegBar.Listener() {
             @Override public void onPick(int i) { if (i != seg) endSelectQuiet(); seg = i; page = 0; render(); a.changed(); }
-        });
+        }).tabs();
         box.addView(segBar, Blocks.match());
-        // 置顶快捷入口芯片：「无线传书」+「Kindle 书库」
+        // 置顶快捷入口芯片：「无线传书」「本机书库」「Kindle 书库」「家庭书库」
         final String kdPath = kindleDocsPath();
         LinearLayout chipRow = new LinearLayout(a);
         chipRow.setOrientation(LinearLayout.HORIZONTAL);
         chipRow.setGravity(Gravity.CENTER_VERTICAL);
-        TextView xferChip = Blocks.chip(a, "无线传书");
-        xferChip.setPadding(dp(12), dp(5), dp(12), dp(5));
+        // 第九轮：两颗胶囊按钮改成一行“图标 + 字”的文字入口，和标签、列表同一种轻重
+        View xferChip = link(Icons.Kind.UPLOAD, "无线传书");
         xferChip.setClickable(true);
         xferChip.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
@@ -134,9 +145,27 @@ final class BlocksFiles {
         });
         Blocks.fast(xferChip);
         chipRow.addView(xferChip);
+        // 本机书库：无线传书传来的书放在 Books（内部存储），一点就到，不用找是哪个文件夹（反馈 #333）
+        View locChip = link(Icons.Kind.FOLDER, "本机书库");
+        locChip.setClickable(true);
+        locChip.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                endSelectQuiet();
+                query = "";
+                seg = 1;
+                path = Transfer.BOOKS;
+                page = 0;
+                if (segBar != null) segBar.select(1);
+                render();
+                a.changed();
+            }
+        });
+        Blocks.fast(locChip);
+        LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        llp.leftMargin = dp(16);
+        chipRow.addView(locChip, llp);
         if (kdPath != null) {
-            TextView kdChip = Blocks.chip(a, "Kindle 书库");
-            kdChip.setPadding(dp(12), dp(5), dp(12), dp(5));
+            View kdChip = link(Icons.Kind.BOOK, "Kindle 书库");
             kdChip.setClickable(true);
             kdChip.setOnClickListener(new View.OnClickListener() {
                 @Override public void onClick(View v) {
@@ -152,16 +181,26 @@ final class BlocksFiles {
             });
             Blocks.fast(kdChip);
             LinearLayout.LayoutParams klp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            klp.leftMargin = dp(8);
+            klp.leftMargin = dp(16);
             chipRow.addView(kdChip, klp);
         }
-        box.addView(chipRow, Blocks.gap(a, 6));
+        // 家庭书库（OPDS：Calibre / NAS）：浏览家里的书库，点一本下载到本机
+        View homeChip = link(Icons.Kind.WIFI, "家庭书库");
+        homeChip.setClickable(true);
+        homeChip.setOnClickListener(new View.OnClickListener() {
+            @Override public void onClick(View v) { HomeLibraryActivity.open(a); a.overridePendingTransition(0, 0); }
+        });
+        Blocks.fast(homeChip);
+        LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        hlp.leftMargin = dp(16);
+        chipRow.addView(homeChip, hlp);
+        box.addView(chipRow, Blocks.gap(a, 4));
         // 路径条：左边路径，右边条数
         LinearLayout pb = new LinearLayout(a);
         pb.setGravity(Gravity.CENTER_VERTICAL);
-        pb.setBackground(Blocks.frame(a));
-        pb.setPadding(dp(10), dp(6), dp(10) + Blocks.shade(a), dp(6) + Blocks.shade(a));
-        pathText = Ui.text(a, "", 14, true);
+        pb.setBackground(new Blocks.Open(0, Blocks.hairline(a)));   // 路径条不套框：一行字，下面一道粗线当列表的栏目头
+        pb.setPadding(0, dp(6), 0, dp(8));
+        pathText = Ui.text(a, "", 14, false);
         pathText.setSingleLine(true);
         pathText.setEllipsize(TextUtils.TruncateAt.START);
         pb.addView(pathText, Blocks.weight(1));
@@ -171,9 +210,7 @@ final class BlocksFiles {
         capText = Blocks.cap(a, "");
         list = new LinearLayout(a);
         list.setOrientation(LinearLayout.VERTICAL);
-        list.setBackground(Blocks.frameDouble(a));
-        int ip = dp(4) + Blocks.stroke(a);
-        list.setPadding(ip, ip, ip + Blocks.shade(a), ip + Blocks.shade(a));
+        list.setBackground(new Blocks.Open(0, 0));   // 列表不套双线框：行间细线就够了
         PagedBox pbox = new PagedBox(a);
         pbox.setOrientation(LinearLayout.VERTICAL);
         pbox.setListener(new PagedBox.Listener() { @Override public void onPage(int dir) { turn(dir); } });
@@ -217,8 +254,12 @@ final class BlocksFiles {
         a.changed();
     }
 
+    private static final java.util.Set<String> IMG_EXT = new java.util.HashSet<String>(java.util.Arrays.asList("png", "jpg", "jpeg", "gif", "bmp", "webp"));
+
     /** 一行：左边类型（文件夹图标 / 格式角标），中间名字，右边说明；整行可点。 */
     private interface Item { String name(); String meta(); String type(); void open(); boolean folder(); File file(); }
+    /** 书库里的书（不是普通文件 / 文件夹）：长按菜单多一项“标为已读”。 */
+    private interface BookItem extends Item { Lib.Book book(); }
 
     private void render() {
         if (list == null || perPage <= 0) return;
@@ -240,11 +281,12 @@ final class BlocksFiles {
         }
         if (items.isEmpty()) list.addView(Blocks.empty(a, seg == 2 ? Icons.Kind.IMAGE : seg == 3 ? Icons.Kind.BOOKMARK : seg == 1 ? Icons.Kind.FOLDER : Icons.Kind.BOOK,
             query.length() > 0 ? "没有找到“" + query + "”" : empty(), query.length() > 0 ? "点右上角，清除搜索" : emptyHint(), loading()), Blocks.match());
-        String p = query.length() > 0 ? "搜索：" + query : seg == 1 ? (ROOT.equals(path) ? "/" : shortPath(path)) : seg == 0 ? "/书库/最近" : seg == 2 ? "/图片" : "/笔记/书签";
+        String p = query.length() > 0 ? "搜索：" + query : seg == 1 ? (ROOT.equals(path) ? "全部位置" : shortPath(path)) : seg == 0 ? "/书库/最近" : seg == 2 ? "/图片" : "/笔记/书签";
         if (!p.contentEquals(pathText.getText())) pathText.setText(p);
         String c = items.size() + " 项";
         if (!c.contentEquals(countText.getText())) countText.setText(c);
         pager.set(page + 1, pages);
+        pager.setVisibility(pages > 1 ? View.VISIBLE : View.INVISIBLE);   // 只有一页时不显示“1 / 1”
     }
 
     private static boolean isKindlePath(String p) {
@@ -316,16 +358,24 @@ final class BlocksFiles {
         LinearLayout r = new LinearLayout(a);
         r.setOrientation(LinearLayout.HORIZONTAL);
         r.setGravity(Gravity.CENTER_VERTICAL);
-        r.setPadding(dp(10), 0, dp(10), 0);
+        // 第十轮：左边不再是写着 TXT / EPUB 的胶囊徽章，画成一本小书（细框 + 左边书脊），格式名挪到右边和大小一起；
+        // 书名用书籍字体，文件夹仍是图标 + 黑体
+        r.setPadding(0, 0, dp(4), 0);
         FrameLayout ic = new FrameLayout(a);
+        String tyl = it.type() == null ? "" : it.type().toLowerCase(java.util.Locale.US);
+        boolean img = !it.folder() && IMG_EXT.contains(tyl);   // 第二十六轮：图片不再画成一本小书，用图片图标（形状区分类型，不靠后缀）
         if (it.folder()) ic.addView(new Icons.IconView(a, Icons.Kind.FOLDER), new FrameLayout.LayoutParams(dp(24), dp(24), Gravity.CENTER));
-        else ic.addView(Blocks.badge(a, it.type()), new FrameLayout.LayoutParams(dp(38), dp(26), Gravity.CENTER));
-        r.addView(ic, Blocks.lp(dp(42), dp(42)));
-        TextView n = BlocksCards.line(a, it.name(), 16, it.folder());
-        n.setPadding(dp(10), 0, dp(8), 0);
+        else if (img) ic.addView(new Icons.IconView(a, Icons.Kind.IMAGE), new FrameLayout.LayoutParams(dp(26), dp(26), Gravity.CENTER));
+        else ic.addView(new MiniBook(a), new FrameLayout.LayoutParams(dp(24), dp(32), Gravity.CENTER));
+        r.addView(ic, Blocks.lp(dp(32), dp(48)));
+        TextView n = BlocksCards.line(a, it.name(), 17, false);
+        if (!it.folder() && !img) Fonts.title(n);   // 书名用书籍字体；图片、文件夹用黑体
+        n.setPadding(dp(14), 0, dp(8), 0);
         r.addView(n, Blocks.weight(1));
         String m = it.meta();
-        if (m != null && m.length() > 0) r.addView(Ui.text(a, m, 13, false));
+        String ty = it.folder() || it.type() == null ? "" : it.type().toUpperCase(java.util.Locale.US);
+        if (ty.length() > 0) m = ty + (m != null && m.length() > 0 ? "  ·  " + m : "");
+        if (m != null && m.length() > 0) { TextView mt = Ui.text(a, m, 12, false); mt.setLetterSpacing(0.08f); r.addView(mt); }
         final File f = it.file();
         if (selecting && f != null) {
             boolean on = picked.contains(f.getAbsolutePath());
@@ -345,6 +395,22 @@ final class BlocksFiles {
         if (f != null && seg != 3) r.setOnLongClickListener(new View.OnLongClickListener() { @Override public boolean onLongClick(View v) { fileMenu(it); return true; } });
         else Blocks.fast(r);
         return r;
+    }
+
+    /** 文件列表左边的小书：细线外框、左边一道黑书脊、右下折一个角。 */
+    static final class MiniBook extends View {
+        private final android.graphics.Paint p = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        MiniBook(android.content.Context c) { super(c); }
+        @Override protected void onDraw(android.graphics.Canvas c) {
+            float w = getWidth(), h = getHeight(), d = getResources().getDisplayMetrics().density, sw = Math.max(1f, d * 0.8f);
+            p.setColor(Color.BLACK);
+            p.setStyle(android.graphics.Paint.Style.STROKE); p.setStrokeWidth(sw);
+            c.drawRect(sw / 2, sw / 2, w - sw / 2, h - sw / 2, p);
+            p.setStyle(android.graphics.Paint.Style.FILL);
+            c.drawRect(0, 0, d * 4, h, p);
+            c.drawRect(d * 8, h * 0.28f, w - d * 4, h * 0.28f + sw, p);
+            c.drawRect(d * 8, h * 0.40f, w - d * 7, h * 0.40f + sw, p);
+        }
     }
 
     // ------------------------------------------------------------------ 菜单、多选、重命名、移动、删除
@@ -385,6 +451,13 @@ final class BlocksFiles {
         final List<Runnable> acts = new ArrayList<Runnable>();
         final List<String> one = new ArrayList<String>(); one.add(f.getAbsolutePath());
         opts.add("打开"); acts.add(new Runnable() { @Override public void run() { it.open(); } });
+        if (it instanceof BookItem) {
+            // 方块书库以前没有“标为已读”入口，只有经典书库有（群反馈）
+            final Lib.Book b = ((BookItem) it).book();
+            opts.add(b.percent >= 100 ? "标为未读完" : "标为已读"); acts.add(new Runnable() { @Override public void run() {
+                Lib.markDone(a, b, b.percent < 100); render(); a.changed();
+            } });
+        }
         opts.add("重命名…"); acts.add(new Runnable() { @Override public void run() { renameDialog(f); } });
         opts.add("移动到…"); acts.add(new Runnable() { @Override public void run() { moveDialog(one); } });
         if (seg == 0) {
@@ -798,8 +871,10 @@ final class BlocksFiles {
     }
 
     private Item bookItem(final Lib.Book b) {
-        return new Item() {
-            public String name() { return b.title; }
+        return new BookItem() {
+            public Lib.Book book() { return b; }
+            // “文件”页按文件管：显示文件名（书里写的书名在书库页里看）。以前显示书名，文件改了名、删掉重传看起来都“没刷新”
+            public String name() { return Lib.base(b.file.getName()); }
             public String meta() { return b.percent >= 100 ? "已读完" : b.lastRead > 1 ? b.percent + "%" : BlocksCards.size(b.size); }
             public String type() { return b.ext(); }
             public boolean folder() { return false; }

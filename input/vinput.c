@@ -94,9 +94,31 @@
  *   (EVIOCGMTSLOTS) which slots really hold a finger and lift the others. "reset [why]" on the --inject FIFO lifts
  *   everything in Android (the host sends it around freezing / thawing the container); the rest of a touch that is
  *   still down then goes nowhere.
+ * Pen as finger (--pen DEV = KFB_STYLUS, the Scribe / KS3 / KSC wacom / EMR digitizer, R7, #269 #286): the host binds
+ *   the raw pen device into Android and veradroid-epd draws its direct ink from it (no grab), but most readers (WeRead)
+ *   ignore stylus events, so the pen did nothing there. G_PEN=1 in --gconf (default 0): this program grabs the pen
+ *   (EVIOCGRAB: Android's raw pen and the direct ink no longer see it) and turns the pen tip into a one-finger touch on
+ *   the virtual touch screen, so every app can be tapped / scrolled / underlined with it (no pressure, no hover).
+ *   G_PEN=0: the pen device is only read, never grabbed, nothing is sent -- exactly as before. The switch is live (the
+ *   grab follows every gconf change); SIGUSR1 / SIGUSR2 release / take the pen with the touch screen.
+ *   - G_PEN_RAW_APPS=pkg,pkg: while one of these apps is in front (--fg, checked when a pen stroke starts) the pen is let
+ *     go: Android gets the raw pen with pressure and the direct ink works (drawing / note apps).
+ *   - position: the pen's ABS_X / ABS_Y range is scaled onto the touch screen's range and then goes through the same
+ *     clamp / rotation as a finger at that spot. G_PEN_XFORM=swap,flipx,flipy (any of them, or none) fixes a digitizer
+ *     whose axes do not match the panel; every pen touch-down is logged with its raw and mapped position to calibrate it.
+ *   - palm rejection: while the pen is in range (BTN_TOOL_PEN / BTN_TOOL_RUBBER) or touching, finger touches are dropped
+ *     (contacts Android already has are cancelled off-screen; fingers still resting stay swallowed until they lift). A
+ *     pen that says it is in range but sends nothing for PEN_IDLE_MS gives the screen back to the fingers.
+ *   - the pen contact is slot 0 of the virtual touch screen, written through uout like everything else (so the
+ *     stuck-contact bookkeeping knows it); no global gestures with the pen (drawing near an edge must not go back). The
+ *     stuck-contact watchdog leaves it alone while the pen holds the screen.
+ *   - touch lock (TLOCKF, --tlock): a pen touch-down while the lock file exists is swallowed to its lift, like a finger.
+ *   - like a finger touch-down: idle thaw, CPU boost, the display bridge's TOUCH hint, the host's last-input clock.
+ *   - side button (BTN_STYLUS / BTN_STYLUS2), only while the pen is ours: G_PEN_BTN=back (default) | pagedown | pageup |
+ *     voldown | volup | none (a key, so it works under the touch lock like the page keys).
  * Usage: veradroid-input <touch-event-dev> <log-file> <action-script> [--gconf FILE] [--fg FILE] [--w 1272] [--h 1696] [--edge 60] [--window 50]
  *                        [--corner 160] [--corner-ms 2000] [--edge-hold 60] [--edge-swipe 80] [--edge-back 0|1] [--no-gestures]
- *                        [--rotate 0|90|180|270] [--proto b|a|st]
+ *                        [--rotate 0|90|180|270] [--proto b|a|st] [--pen DEV]
  * Build (armhf, static): arm-linux-gnueabihf-gcc -O2 -static vinput.c -o veradroid-input
  */
 #define _GNU_SOURCE
@@ -129,11 +151,17 @@ static int W = 1272, H = 1696, EDGE = 60, EDGE_TOP = -1, TOUCH_DEBUG = 0, WINDOW
 static const char *LOGF = "/dev/null", *ACT = "", *FLAGF = NULL, *INJECT = NULL, *GCONF = NULL, *FGF = NULL;
 /* per-gesture switches (--gconf) */
 static int G_EDGE_BACK = 1, G_EDGE_PANEL = 1, G_TWO_TAP = 1, G_TWO_LONG = 1, G_TWO_BACK = 1, G_TWO_SLIDE = 1, G_HINT = 1;
+static char G_SCROLL_APPS[1024] = "";   /* G_SCROLL_APPS: in these apps a page-turn key scrolls one screen (page_scroll) */
+static char G_TAP_APPS[1024] = "";      /* G_TAP_APPS: in these apps a page-turn key taps the right / left side of the screen (page_tap) */
 static int G_TAP = 1, G_TAP_KEY = KEY_VOLUMEDOWN;   /* bezel double tap (gesture_tap) -> this key, see the header */
 static int tapfd = -1;
 static const char *PTDEV = NULL;
 static int ptfd = -1, PT_MAP_CLI = 0, PT_SWAP_CLI = 0, PT_MAP = 0, PT_SWAP = 0;   /* --ptkeys / --ptmap (0=volume,1=page,2=dpad) / --ptswap */
 static long long pt_last_ms[256];
+static unsigned char pt_down[256];
+static int pt_fsr;   /* 翻页键是 Voyage 的 fsr_keypad 压感键 */
+static long long pt_fsr_ms;   /* 上一次压感键翻页的时间：之后一小会儿屏幕上新来的触摸是用力按边框压出来的，不是手指点的（#319 #320） */
+static unsigned long n_fsr_swallow;
 static int ptmap_parse(const char *s) { return !s ? 0 : !strcmp(s, "page") ? 1 : !strcmp(s, "dpad") ? 2 : 0; }
 static const char *ACCELDEV = NULL;
 static int ACCEL_LEGACY = 0, accelfd = -1, G_AUTO_ROTATE = 0;
@@ -147,6 +175,17 @@ static int HELD_REPLAY = 0;   /* gconf HELD_REPLAY=1: held frames replayed as re
 static int RT_PRIO = 0, RT_GCONF = -1, started = 0;   /* --rt, gconf RT= (overrides it while present) */
 static void set_rt(int prio, const char *who);   /* touch boost / scroll hints, see the header */
 static const char *TAPDEV = NULL;
+/* pen as finger (see the header) */
+static int G_PEN = 0, G_PEN_BTN = KEY_BACK, G_PEN_XFORM = 0;   /* G_PEN_BTN 0 = none; XFORM bits below */
+static char G_PEN_RAW_APPS[512] = "";   /* apps that get the raw pen (see the header) */
+static int pen_raw_fg = 0;              /* one of them was in front when the last pen stroke started */
+static void pen_apply(void);
+#define PX_SWAP 1
+#define PX_FLIPX 2
+#define PX_FLIPY 4
+#define PEN_IDLE_MS 1500
+static const char *PENDEV = NULL;
+static int penfd = -1, pen_grabbed = 0, pen_owns = 0, pen_down = 0, pen_locked = 0;
 static int G_EDGE_SENS = 1;            /* edge swipe sensitivity: 0 low, 1 standard, 2 high (scales the strip width and the swipe distance) */
 static int EDGE_SWIPE;                 /* defined with its default further down */
 static int EDGE_BASE = -1, EDGE_TOP_BASE = -1, EDGE_SWIPE_BASE = -1;   /* command-line values, captured at startup */
@@ -196,8 +235,8 @@ static void gconf_load(void)
     long long sig = !ok ? -1 : (long long)st.st_mtim.tv_sec * 1000 + st.st_mtim.tv_nsec / 1000000 + (long long)st.st_size * 7919;
     if (sig == gconf_sig) return;
     gconf_sig = sig;
-    G_EDGE_BACK = G_EDGE_PANEL = G_TWO_TAP = G_TWO_LONG = G_TWO_BACK = G_TWO_SLIDE = G_HINT = 1; G_BACK_EXCLUDE[0] = 0; G_EDGE_SENS = 1;
-    G_TAP = 1; G_TAP_KEY = KEY_VOLUMEDOWN; snprintf(G_CORNERS, sizeof(G_CORNERS), "all");
+    G_EDGE_BACK = G_EDGE_PANEL = G_TWO_TAP = G_TWO_LONG = G_TWO_BACK = G_TWO_SLIDE = G_HINT = 1; G_BACK_EXCLUDE[0] = 0; G_EDGE_SENS = 1; G_SCROLL_APPS[0] = 0; G_TAP_APPS[0] = 0;
+    G_TAP = 1; G_TAP_KEY = KEY_VOLUMEDOWN; G_PEN = 0; G_PEN_BTN = KEY_BACK; G_PEN_XFORM = 0; G_PEN_RAW_APPS[0] = 0; snprintf(G_CORNERS, sizeof(G_CORNERS), "all");
     PT_MAP = PT_MAP_CLI; PT_SWAP = PT_SWAP_CLI;
     G_AUTO_ROTATE = (ACCELDEV && ACCELDEV[0]) ? 1 : 0;
     BOOST_MS = 150; BOOST_KHZ = 0; SCROLL_PX = 20; PASS_PX = 12; RT_GCONF = -1; HELD_REPLAY = 0; TAP_PX = 28;
@@ -218,6 +257,16 @@ static void gconf_load(void)
             else if (!strcmp(line, "G_TWO_SLIDE")) G_TWO_SLIDE = b;
             else if (!strcmp(line, "G_HINT")) G_HINT = b;
             else if (!strcmp(line, "G_TAP")) G_TAP = b;
+            else if (!strcmp(line, "G_SCROLL_APPS")) {   /* package names: letters, digits, "._" and commas only */
+                int okv = strlen(v) < sizeof(G_SCROLL_APPS);
+                for (const char *c = v; *c; c++) if (!((*c >= 'a' && *c <= 'z') || (*c >= 'A' && *c <= 'Z') || (*c >= '0' && *c <= '9') || *c == '.' || *c == '_' || *c == ',')) okv = 0;
+                if (okv && strcmp(v, "none")) snprintf(G_SCROLL_APPS, sizeof(G_SCROLL_APPS), "%s", v);
+            }
+            else if (!strcmp(line, "G_TAP_APPS")) {   /* same rules as G_SCROLL_APPS */
+                int okv = strlen(v) < sizeof(G_TAP_APPS);
+                for (const char *c = v; *c; c++) if (!((*c >= 'a' && *c <= 'z') || (*c >= 'A' && *c <= 'Z') || (*c >= '0' && *c <= '9') || *c == '.' || *c == '_' || *c == ',')) okv = 0;
+                if (okv && strcmp(v, "none")) snprintf(G_TAP_APPS, sizeof(G_TAP_APPS), "%s", v);
+            }
             else if (!strcmp(line, "PT_MAP")) PT_MAP = ptmap_parse(v);
             else if (!strcmp(line, "PT_SWAP")) PT_SWAP = b;
             else if (!strcmp(line, "AUTO_ROTATE")) G_AUTO_ROTATE = b;
@@ -244,6 +293,14 @@ static void gconf_load(void)
                 else if (!strcmp(v, "volup")) G_TAP_KEY = KEY_VOLUMEUP;
                 else G_TAP_KEY = KEY_VOLUMEDOWN;
             }
+            else if (!strcmp(line, "G_PEN")) G_PEN = b;
+            else if (!strcmp(line, "G_PEN_BTN")) {
+                G_PEN_BTN = !strcmp(v, "none") ? 0 : !strcmp(v, "pagedown") ? KEY_PAGEDOWN : !strcmp(v, "pageup") ? KEY_PAGEUP
+                          : !strcmp(v, "voldown") ? KEY_VOLUMEDOWN : !strcmp(v, "volup") ? KEY_VOLUMEUP : KEY_BACK;
+            }
+            else if (!strcmp(line, "G_PEN_RAW_APPS")) snprintf(G_PEN_RAW_APPS, sizeof(G_PEN_RAW_APPS), "%s", strcmp(v, "none") ? v : "");
+            else if (!strcmp(line, "G_PEN_XFORM"))
+                G_PEN_XFORM = (strstr(v, "swap") ? PX_SWAP : 0) | (strstr(v, "flipx") ? PX_FLIPX : 0) | (strstr(v, "flipy") ? PX_FLIPY : 0);
             else if (!strcmp(line, "G_EDGE_SENS")) { G_EDGE_SENS = atoi(v); if (G_EDGE_SENS < 0 || G_EDGE_SENS > 2) G_EDGE_SENS = 1; }
             else if (!strcmp(line, "G_CORNERS")) snprintf(G_CORNERS, sizeof(G_CORNERS), "%s", strcmp(v, "none") ? v : "");
             else if (!strcmp(line, "G_BACK_EXCLUDE")) { snprintf(G_BACK_EXCLUDE, sizeof(G_BACK_EXCLUDE), "%s", strcmp(v, "none") ? v : ""); }
@@ -258,7 +315,7 @@ static void gconf_load(void)
         }
         fclose(f);
     }
-    if (started) { set_rt(RT_GCONF >= 0 ? RT_GCONF : RT_PRIO, "veradroid-input"); sensor_sync(); }   /* gconf RT= & sensor toggles switch live */
+    if (started) { set_rt(RT_GCONF >= 0 ? RT_GCONF : RT_PRIO, "veradroid-input"); sensor_sync(); pen_apply(); }   /* gconf RT= & sensor toggles switch live */
     if (EDGE_BASE > 0) {   /* low: narrower strip, longer swipe; high: wider strip, shorter swipe */
         static const int strip_pct[3] = { 67, 100, 140 }, swipe_pct[3] = { 150, 100, 60 };
         EDGE = EDGE_BASE * strip_pct[G_EDGE_SENS] / 100;
@@ -268,12 +325,13 @@ static void gconf_load(void)
     logf_("gconf: edge_sens=%d (strip %d/%d px, swipe %d px) boost=%dms/%dkHz scroll_px=%d pass_px=%d", G_EDGE_SENS, EDGE, EDGE_TOP, EDGE_SWIPE, BOOST_MS, BOOST_KHZ, SCROLL_PX, PASS_PX);
     logf_("gconf: edge_back=%d edge_panel=%d two_tap=%d two_long=%d two_back=%d two_slide=%d exclude=%s",
           G_EDGE_BACK, G_EDGE_PANEL, G_TWO_TAP, G_TWO_LONG, G_TWO_BACK, G_TWO_SLIDE, G_BACK_EXCLUDE[0] ? G_BACK_EXCLUDE : "-");
+    if (PENDEV) logf_("gconf: pen=%d pen_btn=%d pen_xform=%d raw_apps=%s", G_PEN, G_PEN_BTN, G_PEN_XFORM, G_PEN_RAW_APPS[0] ? G_PEN_RAW_APPS : "-");
     if (G_EDGE_THIRDS) logf_("gconf: bottom edge thirds: left=%s middle=%s right=%s hold=%s (%d ms)", G_EB[0], G_EB[1], G_EB[2], G_EB[3], G_EB_HOLD_MS);
 }
-/* is the foreground app (VeraHome writes it to --fg) in G_BACK_EXCLUDE? */
-static int back_excluded(void)
+/* is the foreground app (VeraHome writes it to --fg) in this comma-separated list? */
+static int fg_in(const char *list)
 {
-    if (!FGF || !G_BACK_EXCLUDE[0]) return 0;
+    if (!FGF || !list || !list[0]) return 0;
     char pkg[256] = "";
     FILE *f = fopen(FGF, "r");
     if (!f) return 0;
@@ -282,13 +340,14 @@ static int back_excluded(void)
     pkg[strcspn(pkg, "\r\n /")] = 0;
     if (!pkg[0]) return 0;
     size_t l = strlen(pkg);
-    for (const char *p = G_BACK_EXCLUDE; (p = strstr(p, pkg)) != NULL; p += l) {
-        int start_ok = p == G_BACK_EXCLUDE || p[-1] == ',';
+    for (const char *p = list; (p = strstr(p, pkg)) != NULL; p += l) {
+        int start_ok = p == list || p[-1] == ',';
         int end_ok = p[l] == 0 || p[l] == ',';
         if (start_ok && end_ok) return 1;
     }
     return 0;
 }
+static int back_excluded(void) { return fg_in(G_BACK_EXCLUDE); }
 static int two_any(void) { return G_TWO_TAP || G_TWO_LONG || G_TWO_BACK || G_TWO_SLIDE; }
 
 /* ---- what Android has been told (every write to the virtual touch screen goes through uout) ----
@@ -491,6 +550,7 @@ enum mode { IDLE, PENDING, PASS, EDGE_B, EDGE_T, TWO, SWALLOW, EDGE_FWD, EDGE_AR
 static enum mode md = IDLE;
 static enum mode edge_kind = IDLE;     /* which edge strip (EDGE_B / EDGE_T) an EDGE_FWD touch started in */
 static int EDGE_HOLD_MS = 100;         /* how long a touch in the edge strip is held before Android gets it (a back swipe fits inside) */
+static int TOP_LATE_MS = 600;         /* #211: a top-strip touch that is still not a pull after this long is a long press */
 static int EDGE_SWIPE = 80;            /* vertical distance that turns an edge touch into back / panel */
 static struct input_event held[MAXEV];
 static int nheld = 0;
@@ -691,8 +751,11 @@ static void epd_dir(int dir)
     snprintf(b, sizeof(b), "DIR %d\n", dir);
     epd_cmd(b);
 }
-static void emit_tap_dir(int sx, int dx, int dy)
+static void emit_tap_dir(int sx, int sy, int dx, int dy)
 {
+    /* #265: 顶部 / 底部窄条里的点按是工具栏（返回箭头、查询结果页的关闭、目录……），不是翻页：和中间点按一样只记“有输入”，
+       显示桥 1.5 秒内不把随后的整页变化当翻页（不播动画、不数页、不用清残影的整屏刷新） */
+    if (abs(dx) <= 80 && abs(dy) <= 80 && sy >= 0 && (sy < H * 12 / 100 || sy > H - H / 10)) { epd_cmd("TOUCH\n"); epd_cmd("NOFLIP 1500\n"); return; }
     /* 中间三分之一的点按：微信读书等阅读器在这里呼出菜单、打开书评 / 想法，不是翻页。以前也发了方向提示，
        随后的整页变化就按翻页播动画、记页数（QQ 群 #103：点开书评也播翻页动画）。现在只记“有输入”，并让显示桥 1.5 秒内不把整页变化当翻页 */
     if (abs(dx) <= 80 && abs(dy) <= 80 && sx >= W / 3 && sx < W - W / 3) { epd_cmd("TOUCH\n"); epd_cmd("NOFLIP 1500\n"); return; }
@@ -1163,6 +1226,11 @@ static void handle_frame(struct input_event *fr, int n)
         }
     }
     int active = count_active();
+    if (pen_owns) {                   /* the pen is in range: palm rejection (see the header). The slots are still tracked
+                                         above, so fingers resting now are swallowed until they lift */
+        md = active ? SWALLOW : IDLE; nheld = 0; prev_any = active != 0;
+        return;
+    }
     int lifted_all = (!active && prev_any);
     (void)down_edge;
     if (active && !prev_any) {        /* first finger down: thaw + boost + prime epd before anything else */
@@ -1233,7 +1301,7 @@ static void handle_frame(struct input_event *fr, int n)
             (void)sx;
         } else {
             if (lifted_all && sl[cur_slot].sx >= 0 && now_ms() - sl[cur_slot].t0 < 800)
-                emit_tap_dir(sl[cur_slot].sx, sl[cur_slot].x - sl[cur_slot].sx, sl[cur_slot].y - sl[cur_slot].sy);
+                emit_tap_dir(sl[cur_slot].sx, sl[cur_slot].sy, sl[cur_slot].x - sl[cur_slot].sx, sl[cur_slot].y - sl[cur_slot].sy);
             for (int i = 0; i < n; i++) forward(&fr[i]);
         }
         break;
@@ -1247,7 +1315,7 @@ static void handle_frame(struct input_event *fr, int n)
             two_begin();
         } else if (active == 0) {
             if (sl[cur_slot].sx >= 0 && now_ms() - t_down < 800)
-                emit_tap_dir(sl[cur_slot].sx, sl[cur_slot].x - sl[cur_slot].sx, sl[cur_slot].y - sl[cur_slot].sy);
+                emit_tap_dir(sl[cur_slot].sx, sl[cur_slot].sy, sl[cur_slot].x - sl[cur_slot].sx, sl[cur_slot].y - sl[cur_slot].sy);
             for (int i = 0; i < n && nheld < MAXEV; i++) held[nheld++] = fr[i];
             flush_held(); md = IDLE;
         } else if (gest && G_EDGE_PANEL && near_top_pull()) {
@@ -1271,7 +1339,7 @@ static void handle_frame(struct input_event *fr, int n)
             /* remember the gesture direction for the next page change: horizontal swipe -> left/right,
                vertical swipe -> up/down, short tap -> left 1/3 prev (right), right 2/3 next (left) */
             if (!corner_fired && sl[cur_slot].sx >= 0 && now_ms() - t_down < 800) {
-                emit_tap_dir(sl[cur_slot].sx, sl[cur_slot].x - sl[cur_slot].sx, sl[cur_slot].y - sl[cur_slot].sy);
+                emit_tap_dir(sl[cur_slot].sx, sl[cur_slot].sy, sl[cur_slot].x - sl[cur_slot].sx, sl[cur_slot].y - sl[cur_slot].sy);
             }
             md = IDLE;
             break;
@@ -1347,6 +1415,9 @@ static void handle_frame(struct input_event *fr, int n)
         int dx = sl[as].x - sx;
         int dy = sl[as].y - sy;
         int swipe = !corner_fired && ((edge_kind == EDGE_B && dy < -EDGE_SWIPE) || (edge_kind == EDGE_T && dy > EDGE_SWIPE)) && abs(dy) > abs(dx);
+        /* #211: a press near the top that stays put first and only then moves down is a long press -- WeRead's highlight
+           (select text, drag the handle down) -- not a pull for the panel. A real pull starts moving right away. */
+        if (swipe && edge_kind == EDGE_T && now_ms() - t_down > TOP_LATE_MS) swipe = 0;
         if (swipe) {
             corner_fired = 1;               /* the swipe turned out to be a gesture after all: take the touch back from Android */
             cancel_to_android();
@@ -1631,7 +1702,7 @@ static void touch_reset(const char *why)
 static long long wd_last = 0;
 static void stuck_watchdog(void)
 {
-    if (STUCK_MS <= 0 || paused) return;
+    if (STUCK_MS <= 0 || paused || pen_owns) return;   /* the pen's contact is not the panel's: leave it alone */
     if (!out_any() && !count_active()) return;
     long long now = now_ms();
     if (now - last_hw_ms < STUCK_MS || now - wd_last < STUCK_MS) return;
@@ -1671,6 +1742,59 @@ static void inj_frame(int tid, int x, int y)
     mkev(&fr[n++], EV_SYN, SYN_REPORT, 0);
     rot_frame(fr, n, 0);
     handle_frame(fr, n);
+}
+/* Page-turn key in a scrolling app (G_SCROLL_APPS: WeChat articles, browsers, Zhihu ... where volume keys do nothing):
+   one slow finger swipe of about three quarters of the screen instead of the key, then the finger stays still for a
+   moment before it lifts, so Android sees no fling (no inertia: the page stops where the finger stopped and the
+   display bridge refreshes one still picture). Portrait only (ROT 0 / 180); landscape keeps the key. Returns 0 when
+   it did nothing (the caller sends the key). */
+static int page_scroll(int down)
+{
+    if (ROT != 0 && ROT != 180) return 0;
+    int x = W / 2, y_lo = H * 14 / 100, y_hi = H * 86 / 100, dist = y_hi - y_lo;
+    /* previous page: the finger lands high and moves down. Below the top strip and the "near top pull" zone (2.5 x the
+       strip, near_top_pull), or the gesture code opens the pull-down panel; the travel stays the same, it may end near
+       the bottom (only where a touch starts decides the gestures). */
+    int et = EDGE_TOP >= 0 ? EDGE_TOP : EDGE, top = et * 5 / 2 + H / 40;
+    if (top < y_lo) top = y_lo;
+    if (top + dist > H - 8) dist = H - 8 - top;
+    int y1 = down ? y_hi : top, y2 = down ? y_hi - dist : top + dist;   /* next page: the finger moves up */
+    if (ROT == 180) { x = W - 1 - x; y1 = H - 1 - y1; y2 = H - 1 - y2; }
+    const int steps = 24, step_us = 15000;
+    logf_("page scroll %s (%d,%d -> %d,%d)", down ? "down" : "up", x, y1, x, y2);
+    for (int i = 0; i <= steps; i++) {
+        /* ease in and out: slow at both ends, so the last movement before the lift is tiny */
+        int t = i * 1000 / steps, e = t < 500 ? 2 * t * t / 1000 : 1000 - 2 * (1000 - t) * (1000 - t) / 1000;
+        int y = y1 + (y2 - y1) * e / 1000;
+        if (i == 0) inj_frame(79, x, y); else inj_move(x, y);
+        usleep(step_us);
+    }
+    for (int i = 0; i < 6; i++) { inj_move(x, y2); usleep(25000); }   /* hold still ~150 ms: velocity 0 at the lift */
+    inj_frame(-1, 0, 0);
+    return 1;
+}
+/* Page-turn key in an app that ignores keys (G_TAP_APPS, set per app in "应用优化"; #196): tap the right side of the screen
+   for the next page, the left side for the previous one, half way down (most readers turn pages there). Portrait only,
+   like page_scroll; returns 0 otherwise so the caller sends the key as before. */
+static int page_tap(int down)
+{
+    if (ROT != 0 && ROT != 180) return 0;
+    int x = down ? W * 88 / 100 : W * 12 / 100, y = H / 2;
+    if (ROT == 180) { x = W - 1 - x; y = H - 1 - y; }
+    logf_("page tap %s (%d,%d)", down ? "next" : "prev", x, y);
+    inj_frame(78, x, y);
+    usleep(40000);
+    inj_move(x, y);
+    usleep(40000);
+    inj_frame(-1, 0, 0);
+    return 1;
+}
+/* the app in front wants page keys turned into a tap or a one-screen scroll: do that and return 1 */
+static int app_page(int down)
+{
+    if (G_TAP_APPS[0] && fg_in(G_TAP_APPS) && page_tap(down)) return 1;
+    if (G_SCROLL_APPS[0] && fg_in(G_SCROLL_APPS) && page_scroll(down)) return 1;
+    return 0;
 }
 static int accel_map(int val)
 {
@@ -1778,6 +1902,17 @@ static void inject_cmd(int fd)
             inj_frame(77, x1, y1);
             usleep((useconds_t)ms * 1000);
             inj_frame(-1, 0, 0);
+        } else if (!strcmp(line, "boost")) {   /* vdbtkeys: a Bluetooth page-turner key is coming (#284): same thaw / CPU boost as a physical key */
+            logf_("inject boost (bt key)");
+            touch_ts_bump();
+            idle_thaw();
+            boost_begin();
+            if (boost_on) boost_until = now_ms() + BOOST_MS;
+            epd_cmd("TOUCH\n");
+        } else if (sscanf(line, "pagekey %d", &x1) == 1) {   /* a page-turn key press, as from the keys / bezel tap (tests) */
+            gconf_load();
+            logf_("inject pagekey %s", x1 ? "down" : "up");
+            if (!app_page(x1 != 0)) key_tap(x1 ? KEY_VOLUMEDOWN : KEY_VOLUMEUP);
         } else if (sscanf(line, "swipe %d %d %d %d %d", &x1, &y1, &x2, &y2, &ms) == 5) {
             if (ms < 0) { logf_("inject swipe ignored: invalid ms=%d", ms); continue; }
             if (ms > 30000) ms = 30000;
@@ -1844,6 +1979,10 @@ static void tap_read(void)
             if (boost_on) boost_until = now_ms() + BOOST_MS;
             epd_cmd("TOUCH\n");
             epd_dir((G_TAP_KEY == KEY_VOLUMEUP || G_TAP_KEY == KEY_PAGEUP) ? 3 : 2);
+            if (app_page(!(G_TAP_KEY == KEY_VOLUMEUP || G_TAP_KEY == KEY_PAGEUP))) {
+                long long now = now_ms(); if (now - last_poke > 20000) { last_poke = now; action("poke", NULL); }
+                continue;
+            }
             key_tap(G_TAP_KEY);
             { long long now = now_ms(); if (now - last_poke > 20000) { last_poke = now; action("poke", NULL); } }
             continue;
@@ -1852,6 +1991,243 @@ static void tap_read(void)
         logf_("tapdev gone (%s), bezel tap off", n < 0 ? strerror(errno) : "eof");   /* gesturetapd restarted: rescan on the next start */
         close(tapfd); tapfd = -1;
         return;
+    }
+}
+
+/* ---- touch lock (VeraHome panel "触摸锁" -> host cmd touchlock 1 -> /dev/shm/veradroid/touchlock) ------------------------
+   While the file is there, a touch that starts with no finger down is swallowed whole, every frame up to the lift of its
+   last finger: neither Android nor the gestures see it. Page keys, bezel taps and BT remotes are not touches and keep
+   working. Checked only when a touch starts, so a touch already in progress is never cut in half. The host removes the
+   file on wake from sleep and on every Android start; touchlock 0 removes it too. A swallowed touch asks action.sh to
+   have the launcher say how to unlock, at most every 8 s. Called with a protocol-B frame (before rot_frame). */
+static const char *TLOCKF = "/dev/shm/veradroid/touchlock";
+static int tl_on = 0, tl_cs = 0, tl_act[MAXSLOT];
+static long long tl_hint = 0;
+static unsigned long n_tlock = 0;
+static int tlock_frame(const struct input_event *fr, int n)
+{
+    int newdown = 0, any = 0;
+    for (int k = 0; k < n; k++) {
+        if (fr[k].type != EV_ABS) continue;
+        if (fr[k].code == ABS_MT_SLOT) tl_cs = fr[k].value;
+        else if (fr[k].code == ABS_MT_TRACKING_ID && tl_cs >= 0 && tl_cs < MAXSLOT) {
+            if (fr[k].value >= 0) { if (!tl_act[tl_cs]) newdown = 1; tl_act[tl_cs] = 1; }
+            else tl_act[tl_cs] = 0;
+        }
+    }
+    for (int i = 0; i < MAXSLOT; i++) any |= tl_act[i];
+    if (!tl_on) {
+        if (!newdown || count_active() || prev_any) return 0;
+        /* Voyage 的 PagePress：用力按边框，屏幕边上跟着报一次触摸（实测按键后约 0.3 秒），微信读书把它当成点屏翻页，
+           于是按一下翻两页（#276 #319 #320：轻按不翻、按重了有震感时跳两页）。按键后 800 ms 内新落下的触摸整段吞掉 */
+        if (pt_fsr && pt_fsr_ms && now_ms() - pt_fsr_ms < 800) {
+            tl_on = 1; n_fsr_swallow++;
+            logf_("pagepress: touch %lld ms after the key swallowed (%lu so far)", now_ms() - pt_fsr_ms, n_fsr_swallow);
+            if (!any) tl_on = 0;
+            return 1;
+        }
+        if (access(TLOCKF, F_OK) != 0) return 0;
+        tl_on = 1; n_tlock++;
+        long long now = now_ms();
+        logf_("touch lock: touch swallowed (%lu so far)", n_tlock);
+        if (now - tl_hint > 8000) { tl_hint = now; action("touchlock", NULL); }
+    }
+    if (!any) tl_on = 0;
+    return 1;
+}
+
+
+/* ---- pen as finger (see the header) ---- */
+static struct input_absinfo pen_ax, pen_ay;
+static int pen_rx = -1, pen_ry = -1, pen_tip = 0, pen_tools = 0, pen_btn_press = 0, pen_x = -1, pen_y = -1, pen_id = 0;
+static int pen_tid_max = 65535;
+static long long pen_last = 0, pen_gconf_t = -100000;
+static unsigned long n_pen = 0;
+
+static int has_bit(int fd, int ev, int code)
+{
+    unsigned long bits[(KEY_MAX / (8 * sizeof(unsigned long))) + 2];
+    memset(bits, 0, sizeof(bits));
+    if (ioctl(fd, EVIOCGBIT(ev, sizeof(bits)), bits) < 0) return 0;
+    return (bits[code / (8 * sizeof(unsigned long))] >> (code % (8 * sizeof(unsigned long)))) & 1;
+}
+static void fd_drain_pen(void)
+{
+    struct input_event ev;
+    while (penfd >= 0 && read(penfd, &ev, sizeof(ev)) == (ssize_t)sizeof(ev)) { }
+}
+static void pen_open(void)
+{
+    penfd = open(PENDEV, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+    if (penfd < 0) { fprintf(stderr, "pen %s: %s\n", PENDEV, strerror(errno)); return; }
+    if (!has_bit(penfd, EV_KEY, BTN_TOOL_PEN) || ioctl(penfd, EVIOCGABS(ABS_X), &pen_ax) < 0 || ioctl(penfd, EVIOCGABS(ABS_Y), &pen_ay) < 0
+        || pen_ax.maximum <= pen_ax.minimum || pen_ay.maximum <= pen_ay.minimum) {
+        logf_("pen %s: no BTN_TOOL_PEN / ABS_X / ABS_Y, not a pen: ignored", PENDEV);
+        close(penfd); penfd = -1; return;
+    }
+    struct input_absinfo ai;
+    if (ioctl(tfd, EVIOCGABS(ABS_MT_TRACKING_ID), &ai) == 0 && ai.maximum > 0 && src_proto == PROTO_B) pen_tid_max = ai.maximum;
+    logf_("pen %s: x %d..%d y %d..%d (grabbed only while G_PEN=1)", PENDEV, pen_ax.minimum, pen_ax.maximum, pen_ay.minimum, pen_ay.maximum);
+}
+/* raw pen position -> what the touch panel would report for a finger at that spot, then the finger's clamp / rotation */
+static void pen_map(int *ox, int *oy)
+{
+    long long u = (long long)(pen_rx - pen_ax.minimum) * 65535 / (pen_ax.maximum - pen_ax.minimum);
+    long long v = (long long)(pen_ry - pen_ay.minimum) * 65535 / (pen_ay.maximum - pen_ay.minimum);
+    if (u < 0) u = 0; else if (u > 65535) u = 65535;
+    if (v < 0) v = 0; else if (v > 65535) v = 65535;
+    if (G_PEN_XFORM & PX_SWAP) { long long t = u; u = v; v = t; }
+    if (G_PEN_XFORM & PX_FLIPX) u = 65535 - u;
+    if (G_PEN_XFORM & PX_FLIPY) v = 65535 - v;
+    int x0 = sx_min, x1 = sx_max, y0 = sy_min, y1 = sy_max;
+    if (x1 <= x0) { x0 = 0; x1 = VW - 1; }
+    if (y1 <= y0) { y0 = 0; y1 = PH - 1; }
+    struct input_event e[2];
+    memset(e, 0, sizeof(e));
+    e[0].type = e[1].type = EV_ABS;
+    e[0].code = ABS_MT_POSITION_X; e[0].value = x0 + (int)(u * (x1 - x0) / 65535);
+    e[1].code = ABS_MT_POSITION_Y; e[1].value = y0 + (int)(v * (y1 - y0) / 65535);
+    for (int i = 0; i < 2; i++) {
+        if (!ROT && !ROT_ON) clamp_event(&e[i]); else rot_event(&e[i], 1);
+        if (e[i].code == ABS_MT_POSITION_X) *ox = e[i].value; else *oy = e[i].value;
+    }
+}
+static void pen_lift(void)
+{
+    if (pen_down && out_act[0]) {
+        emit(ufd, EV_ABS, ABS_MT_SLOT, 0);
+        emit(ufd, EV_ABS, ABS_MT_TRACKING_ID, -1);
+        if (src_proto == PROTO_B) emit(ufd, EV_ABS, ABS_MT_SLOT, hw_slot);
+        emit(ufd, EV_SYN, SYN_REPORT, 0);       /* uout sends BTN_TOUCH 0 with it (no contact left) */
+        if (boost_on) boost_until = now_ms() + BOOST_MS;
+        epd_cmd("TOUCH\n");
+    }
+    pen_down = 0;
+}
+/* the pen came into range: what Android has of the fingers is cancelled (off-screen first, no tap), the rest of their
+   touch is swallowed */
+static void pen_take(void)
+{
+    if (out_any()) cancel_to_android();
+    if (scroll_sent == 1) epd_cmd("SCROLL 0\n");
+    scroll_sent = 0; dz_on = 0; nheld = 0;
+    md = count_active() ? SWALLOW : IDLE;
+    pen_owns = 1;
+}
+static void pen_give_back(void)
+{
+    pen_lift();
+    pen_owns = 0; pen_locked = 0;
+    md = count_active() ? SWALLOW : IDLE; nheld = 0;
+    prev_any = count_active() != 0;
+}
+static void pen_ungrab(void)
+{
+    if (pen_owns) pen_give_back();
+    if (pen_grabbed && penfd >= 0) ioctl(penfd, EVIOCGRAB, 0);
+    pen_grabbed = 0;
+}
+/* grab the pen exactly while it is to be a finger: G_PEN on, Android in front (not released), no raw-pen app in front */
+static void pen_apply(void)
+{
+    if (penfd < 0) return;
+    int want = G_PEN && !paused && !pen_raw_fg;
+    if (want && !pen_grabbed) {
+        if (ioctl(penfd, EVIOCGRAB, 1) < 0) logf_("pen EVIOCGRAB: %s (the pen stays Android's raw pen)", strerror(errno));
+        else { pen_grabbed = 1; fd_drain_pen(); logf_("pen grabbed: pen as finger"); }
+    } else if (!want && pen_grabbed) {
+        pen_ungrab();
+        logf_("pen let go (%s): Android gets the raw pen", !G_PEN ? "G_PEN=0" : paused ? "released" : "raw-pen app in front");
+    }
+}
+/* one pen frame (SYN_REPORT) */
+static void pen_sync(void)
+{
+    if (paused) { pen_btn_press = 0; return; }
+    int near = pen_tools || pen_tip;
+    if (!pen_owns && now_ms() - pen_gconf_t >= 300) {   /* not in a pen session: switch changed? raw-pen app in front?
+                                                           (a stat and a small read, at most every 300 ms: the pen sends
+                                                           about 100 frames a second) */
+        pen_gconf_t = now_ms();
+        gconf_load();
+        pen_raw_fg = G_PEN && fg_in(G_PEN_RAW_APPS);
+        pen_apply();
+    }
+    if (!pen_grabbed) { pen_btn_press = 0; return; }   /* not ours: Android has the raw pen, as before */
+    pen_last = now_ms();
+    if (pen_btn_press) {
+        pen_btn_press = 0;
+        if (G_PEN_BTN) { logf_("pen button -> key %d", G_PEN_BTN); key_tap(G_PEN_BTN); }
+    }
+    if (near && !pen_owns) pen_take();
+    if (pen_down && !out_act[0]) pen_down = 0;            /* lifted behind our back ("reset" from the host): a new contact */
+    if (pen_tip && pen_owns && !pen_down && !pen_locked && pen_rx >= 0 && pen_ry >= 0 && access(TLOCKF, F_OK) == 0) {
+        pen_locked = 1; n_tlock++;                         /* touch lock (see tlock_frame): the whole pen touch is swallowed */
+        long long now = now_ms();
+        logf_("touch lock: pen touch swallowed (%lu so far)", n_tlock);
+        if (now - tl_hint > 8000) { tl_hint = now; action("touchlock", NULL); }
+    }
+    if (pen_tip && pen_owns && !pen_locked && pen_rx >= 0 && pen_ry >= 0) {
+        int x = 0, y = 0;
+        pen_map(&x, &y);
+        touch_ts_bump();
+        if (!pen_down) {
+            idle_thaw();                                   /* like a finger's touch-down: the container first */
+            boost_begin(); boost_until = 0;
+            epd_cmd("TOUCH\n");
+            pen_id = pen_id >= pen_tid_max || pen_id >= 65535 ? 1 : pen_id + 1;
+            emit(ufd, EV_ABS, ABS_MT_SLOT, 0);
+            emit(ufd, EV_ABS, ABS_MT_TRACKING_ID, pen_id);
+            emit(ufd, EV_ABS, ABS_MT_POSITION_X, x);
+            emit(ufd, EV_ABS, ABS_MT_POSITION_Y, y);
+            if (src_proto == PROTO_B) emit(ufd, EV_ABS, ABS_MT_SLOT, hw_slot);
+            emit(ufd, EV_SYN, SYN_REPORT, 0);              /* uout adds BTN_TOUCH 1 (and a pressure when the device has one) */
+            pen_down = 1; pen_x = x; pen_y = y; n_pen++;
+            logf_("pen down raw %d,%d -> %d,%d", pen_rx, pen_ry, x, y);
+            long long now = now_ms();
+            if (now - last_poke > 20000) { last_poke = now; action("poke", NULL); }
+        } else if (x != pen_x || y != pen_y) {
+            emit(ufd, EV_ABS, ABS_MT_SLOT, 0);
+            if (x != pen_x) emit(ufd, EV_ABS, ABS_MT_POSITION_X, x);
+            if (y != pen_y) emit(ufd, EV_ABS, ABS_MT_POSITION_Y, y);
+            if (src_proto == PROTO_B) emit(ufd, EV_ABS, ABS_MT_SLOT, hw_slot);
+            emit(ufd, EV_SYN, SYN_REPORT, 0);
+            pen_x = x; pen_y = y;
+        }
+    } else if (!pen_tip) { pen_lift(); pen_locked = 0; }
+    if (!near && pen_owns) pen_give_back();
+}
+static void pen_read(void)
+{
+    struct input_event ev;
+    for (;;) {
+        ssize_t n = read(penfd, &ev, sizeof(ev));
+        if (n == (ssize_t)sizeof(ev)) {
+            if (ev.type == EV_ABS) {
+                if (ev.code == ABS_X) pen_rx = ev.value;
+                else if (ev.code == ABS_Y) pen_ry = ev.value;
+            } else if (ev.type == EV_KEY) {
+                int bit = ev.code == BTN_TOOL_PEN ? 1 : ev.code == BTN_TOOL_RUBBER ? 2 : 0;
+                if (bit) pen_tools = ev.value ? (pen_tools | bit) : (pen_tools & ~bit);
+                else if (ev.code == BTN_TOUCH) pen_tip = ev.value != 0;
+                else if ((ev.code == BTN_STYLUS || ev.code == BTN_STYLUS2) && ev.value == 1) pen_btn_press = 1;
+            } else if (ev.type == EV_SYN && ev.code == SYN_REPORT) pen_sync();
+            continue;
+        }
+        if (n < 0 && (errno == EAGAIN || errno == EINTR)) return;
+        logf_("pen device gone (%s), pen off", n < 0 ? strerror(errno) : "eof");
+        pen_ungrab();
+        close(penfd); penfd = -1;
+        return;
+    }
+}
+/* poll tick while the pen holds the screen: a pen that went quiet without leaving range gives it back */
+static void pen_tick(void)
+{
+    if (pen_owns && !pen_down && now_ms() - pen_last >= PEN_IDLE_MS) {
+        logf_("pen quiet for %d ms: touch screen back to the fingers", PEN_IDLE_MS);
+        pen_give_back();
+        pen_tools = 0;
     }
 }
 
@@ -1904,12 +2280,18 @@ static void ptkeys_read(void)
     for (;;) {
         ssize_t n = read(ptfd, &ev, sizeof(ev));
         if (n == (ssize_t)sizeof(ev)) {
-            if (ev.type != EV_KEY || ev.value != 1) continue;
+            if (ev.type != EV_KEY) continue;
+            /* 一次按下只算一次：没看到松开（value 0）之前再来的“按下”不算；Voyage 的 PagePress（fsr_keypad）压感键
+               按一下会报两次按下（#276 #303：按一下跳两页），再给它 250 ms 的最短间隔 */
+            if (ev.code < 256 && ev.value == 0) { pt_down[ev.code] = 0; continue; }
+            if (ev.value != 1) continue;
             if (paused) continue;
             long long now = now_ms();
             if (ev.code < 256) {
-                if (pt_last_ms[ev.code] && now - pt_last_ms[ev.code] < 50) continue;
+                if (pt_down[ev.code] && pt_last_ms[ev.code] && now - pt_last_ms[ev.code] < 1500) continue;
+                if (pt_last_ms[ev.code] && now - pt_last_ms[ev.code] < (pt_fsr ? 250 : 50)) continue;
                 pt_last_ms[ev.code] = now;
+                pt_down[ev.code] = 1;
             }
             int is_up = 0, is_dn = 0;
             if (ev.code == KEY_PAGEUP || ev.code == KEY_VOLUMEUP || ev.code == KEY_UP || ev.code == KEY_LEFT) is_up = 1;
@@ -1922,13 +2304,16 @@ static void ptkeys_read(void)
             if (PT_MAP == 1) out_code = dir_dn ? KEY_PAGEDOWN : KEY_PAGEUP;
             else if (PT_MAP == 2) out_code = dir_dn ? KEY_RIGHT : KEY_LEFT;
             else out_code = dir_dn ? KEY_VOLUMEDOWN : KEY_VOLUMEUP;
-            logf_("ptkey %d -> %d (map=%d swap=%d rot=%d)", ev.code, out_code, PT_MAP, PT_SWAP, ROT);
+            logf_("ptkey %d -> %d (map=%d swap=%d rot=%d)%s", ev.code, out_code, PT_MAP, PT_SWAP, ROT,
+                  pt_fsr && (count_active() || prev_any) ? " finger already down" : "");
+            if (pt_fsr) pt_fsr_ms = now;
             touch_ts_bump();
             idle_thaw();
             boost_begin();
             if (boost_on) boost_until = now_ms() + BOOST_MS;
             epd_cmd("TOUCH\n");
             epd_dir(dir_dn ? 2 : 3);
+            if (app_page(dir_dn)) { if (now - last_poke > 20000) { last_poke = now; action("poke", NULL); } continue; }
             key_tap(out_code);
             if (now - last_poke > 20000) { last_poke = now; action("poke", NULL); }
             continue;
@@ -1986,6 +2371,8 @@ int main(int argc, char **argv)
                 boost_add_policy("/sys/devices/system/cpu/cpufreq/policy4");
             }
         }
+        else if (!strcmp(argv[i], "--pen") && i + 1 < argc) PENDEV = argv[++i];
+        else if (!strcmp(argv[i], "--tlock") && i + 1 < argc) TLOCKF = argv[++i];   /* touch lock file (tests; default /dev/shm/veradroid/touchlock) */
         else if (!strcmp(argv[i], "--proto") && i + 1 < argc) {
             const char *v = argv[++i];
             proto_forced = !strcmp(v, "a") || !strcmp(v, "A") ? PROTO_A : !strcmp(v, "st") || !strcmp(v, "ST") ? PROTO_ST : PROTO_B;
@@ -2033,6 +2420,7 @@ int main(int argc, char **argv)
         ptfd = open(PTDEV, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
         if (ptfd < 0) fprintf(stderr, "ptkeys %s: %s\n", PTDEV, strerror(errno));
         else if (ioctl(ptfd, EVIOCGRAB, 1) < 0) perror("EVIOCGRAB ptkeys");
+        if (ptfd >= 0) { char pn[64] = ""; if (ioctl(ptfd, EVIOCGNAME(sizeof(pn) - 1), pn) >= 0 && strstr(pn, "fsr")) pt_fsr = 1; }
         else logf_("ptkeys: %s map=%d swap=%d", PTDEV, PT_MAP_CLI, PT_SWAP_CLI);
     }
     if (ACCELDEV && ACCELDEV[0] && strncmp(ACCELDEV, "/dev/", 5) != 0) {
@@ -2044,6 +2432,7 @@ int main(int argc, char **argv)
         struct input_absinfo ai;
         if (src_proto == PROTO_B && ioctl(tfd, EVIOCGABS(ABS_MT_SLOT), &ai) == 0 && ai.value >= 0 && ai.value < MAXSLOT) hw_slot = cur_slot = ai.value;
     }
+    if (PENDEV && PENDEV[0]) pen_open();          /* only read here: grabbed on the first pen event that finds G_PEN=1 */
     if (EDGE_TOP < 0) EDGE_TOP = EDGE;
     /* Scale edge strip proportionally on tall high-res panels (e.g. KS3 / KSC 1986x2648) so bottom/top gestures remain easy to hit */
     if (H > 1800 && EDGE > 0 && EDGE < 160) {
@@ -2072,7 +2461,7 @@ int main(int argc, char **argv)
             dz_on = 0;
             accel_pending_rot = -1;
             accel_due_ms = 0;
-            if (!paused) { release_android(1, "released to the Kindle"); ioctl(tfd, EVIOCGRAB, 0); if (tapfd >= 0) ioctl(tapfd, EVIOCGRAB, 0); if (ptfd >= 0) ioctl(ptfd, EVIOCGRAB, 0); paused = 1; sensor_sync(); md = IDLE; nheld = 0; nf = 0; memset(sl, 0, sizeof(sl)); memset(as_, 0, sizeof(as_)); st_btn = 0; logf_("released"); }
+            if (!paused) { pen_ungrab(); pen_tip = pen_tools = 0; release_android(1, "released to the Kindle"); ioctl(tfd, EVIOCGRAB, 0); if (tapfd >= 0) ioctl(tapfd, EVIOCGRAB, 0); if (ptfd >= 0) ioctl(ptfd, EVIOCGRAB, 0); paused = 1; sensor_sync(); md = IDLE; nheld = 0; nf = 0; memset(sl, 0, sizeof(sl)); memset(as_, 0, sizeof(as_)); st_btn = 0; logf_("released"); }
         }
         if (want_grab) {
             want_grab = 0;
@@ -2081,6 +2470,7 @@ int main(int argc, char **argv)
                 struct input_absinfo ai;
                 if (src_proto == PROTO_B && ioctl(tfd, EVIOCGABS(ABS_MT_SLOT), &ai) == 0 && ai.value >= 0 && ai.value < MAXSLOT) hw_slot = cur_slot = ai.value;
                 release_android(1, "grabbed again");
+                pen_apply();
                 logf_("grabbed again");
             }
         }
@@ -2091,7 +2481,7 @@ int main(int argc, char **argv)
         int tap_poll = (tapfd >= 0 && !paused && G_TAP) ? tapfd : -1;
         int accel_poll = (accelfd >= 0 && !paused && G_AUTO_ROTATE) ? accelfd : -1;
         int pt_poll = !paused ? ptfd : -1;
-        struct pollfd pf[5] = { { tfd, POLLIN, 0 }, { ifd, POLLIN, 0 }, { tap_poll, POLLIN, 0 }, { accel_poll, POLLIN, 0 }, { pt_poll, POLLIN, 0 } };
+        struct pollfd pf[6] = { { tfd, POLLIN, 0 }, { ifd, POLLIN, 0 }, { tap_poll, POLLIN, 0 }, { accel_poll, POLLIN, 0 }, { pt_poll, POLLIN, 0 }, { penfd, POLLIN, 0 } };
         /* Exact deadline poll timeout: avoids 100 Hz wakeups during touch hold and removes up to 10 ms jitter on WINDOW_MS / EDGE_HOLD_MS */
         int pto = -1;
         long long dl = -1;
@@ -2113,7 +2503,15 @@ int main(int argc, char **argv)
         if (boost_until) { long long left = boost_until - now_t; if (left < 1) left = 1; if (pto < 0 || left < pto) pto = (int)left; }
         else if (boost_on && boost_t0) { long long left = (boost_t0 + BOOST_HOLD_MAX_MS) - now_t; if (left < 1) left = 1; if (pto < 0 || left < pto) pto = (int)left; }
         if (accel_pending_rot >= 0 && accel_due_ms > 0) { long long left = accel_due_ms - now_t; if (left < 1) left = 1; if (pto < 0 || left < pto) pto = (int)left; }
-        int pr = poll(pf, 5, pto);   /* a negative fd is skipped by poll */
+        if (pen_owns && !pen_down) { long long left = pen_last + PEN_IDLE_MS - now_t; if (left < 1) left = 1; if (pto < 0 || left < pto) pto = (int)left; }
+        int pr = poll(pf, 6, pto);   /* a negative fd is skipped by poll */
+        if (pr >= 0 && penfd >= 0) {
+            int pen_ev = pr > 0 && (pf[5].revents & (POLLIN | POLLERR | POLLHUP));
+            if (pen_ev) pen_read();
+            pen_tick();
+            if (pen_ev && !(pf[0].revents & POLLIN) && !(ifd >= 0 && (pf[1].revents & POLLIN)) && !(tap_poll >= 0 && (pf[2].revents & (POLLIN | POLLERR | POLLHUP)))
+                && !(accel_poll >= 0 && (pf[3].revents & (POLLIN | POLLERR | POLLHUP))) && !(pt_poll >= 0 && (pf[4].revents & (POLLIN | POLLERR | POLLHUP)))) continue;
+        }
         if (pr > 0 && pt_poll >= 0 && (pf[4].revents & (POLLIN | POLLERR | POLLHUP))) {
             ptkeys_read();
             if (!(pf[0].revents & POLLIN) && !(ifd >= 0 && (pf[1].revents & POLLIN)) && !(tap_poll >= 0 && (pf[2].revents & (POLLIN | POLLERR | POLLHUP))) && !(accel_poll >= 0 && (pf[3].revents & (POLLIN | POLLERR | POLLHUP)))) continue;
@@ -2221,13 +2619,14 @@ int main(int argc, char **argv)
                     }
                     for (int k = 0; k < nf; k++)
                         if (frame[k].type == EV_ABS && frame[k].code == ABS_MT_SLOT) hw_slot = frame[k].value;
+                    if (tlock_frame(frame, nf)) { nf = 0; continue; }
                     if (new_touch_over_active(frame, nf)) resync_slots(0);
                     rot_frame(frame, nf, 1);
                     handle_frame(frame, nf);
                 } else {
                     static struct input_event conv[MAXEV];
                     int nc = normalize_frame(frame, nf, conv, MAXEV);
-                    if (nc) { rot_frame(conv, nc, 1); handle_frame(conv, nc); }
+                    if (nc && !tlock_frame(conv, nc)) { rot_frame(conv, nc, 1); handle_frame(conv, nc); }
                 }
                 nf = 0;
             } else if (!dropping && nf < MAXEV - 1) frame[nf++] = e;
@@ -2238,10 +2637,12 @@ int main(int argc, char **argv)
     ioctl(tfd, EVIOCGRAB, 0);
     if (tapfd >= 0) ioctl(tapfd, EVIOCGRAB, 0);
     if (ptfd >= 0) { ioctl(ptfd, EVIOCGRAB, 0); close(ptfd); ptfd = -1; }
+    if (penfd >= 0) { pen_ungrab(); close(penfd); penfd = -1; }
     if (accelfd >= 0) { close(accelfd); accelfd = -1; }
     ioctl(ufd, UI_DEV_DESTROY);
     if (kfd >= 0) ioctl(kfd, UI_DEV_DESTROY);
     logf_("boost: %lu times, scroll hints: %lu, idle thaws: %lu", n_boost, n_scroll, n_thaw);
+    if (PENDEV) logf_("pen: %lu pen touches sent as a finger", n_pen);
     logf_("stuck contacts: %lu lifted in Android, %lu tracking id changes, %lu watchdog checks, %lu resets", n_released, n_tidchg, n_wd, n_reset);
     logf_("stopped, forwarded %lu events, %lu drops, %lu stuck fingers lifted, %lu BTN_TOUCH fixed, %lu pressure fixed", fwd_count, drops, resync_lifts, btn_fixes, pres_fixes);
     return 0;

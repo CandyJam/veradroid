@@ -145,6 +145,21 @@ slim_after_boot() {
 }
 
 
+# 媒体服务（MEDIA_SVC=auto 默认 / on / off）。镜像里 mediaserver（media.player）是 disabled 的，可 Android 7.1 的
+# MediaPlayer / SoundPool 取 media.player 时是每 0.5 秒重试、永不放弃（IMediaDeathNotifier::getMediaPlayerService）：
+# 应用在主线程 new MediaPlayer()（不背单词选词界面的发音）就卡死几秒后被当成无响应杀掉，后台线程里用就永远卡住
+# （词书一直加载不出来，#295）。开机后按需拉起来（disabled 的服务 ctl.start 照样能起，不用改 rc）。
+# mediaextractor / mediacodec 是真正解析、解码要的，各占几 MB：低内存机型 auto 时只起 mediaserver，应用能拿到
+# 服务、放不出声音时会收到错误回调，不会卡死。
+media_svc() {
+    case "${MEDIA_SVC:-auto}" in off|0) return 0 ;; esac
+    _ms="setprop ctl.start media"
+    if [ "${MEDIA_SVC:-auto}" = on ] || [ "${MEDIA_SVC:-auto}" = 1 ] || ! { type lowmem_ram >/dev/null 2>&1 && lowmem_ram; }; then
+        _ms="$_ms; setprop ctl.start mediaextractor; setprop ctl.start mediacodec"
+    fi
+    adb_sh "$_ms" >/dev/null 2>&1 && t "media: started on demand (MEDIA_SVC=${MEDIA_SVC:-auto}, $(echo "$_ms" | grep -c extractor) helpers)" || true
+}
+
 # su 对应用藏起来（HIDE_SU=1，默认）。userdebug 镜像带 /system/xbin/su（AOSP 的 su 只认 root / shell，应用本来就用不了它），
 # 但加固应用（爱加密 ijiami 的 libijm_linker：which su、/system/xbin/ /system/bin/ /sbin/ ... 下找 su）看见它就当成 root 设备，
 # 原生壳 0.5–1.5 秒内故意 SIGSEGV 自杀，Android 无限重启它（不背单词 5.11.10，模拟器：有 su 12/12 次崩，改名后过了壳）。

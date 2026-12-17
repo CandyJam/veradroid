@@ -5,6 +5,8 @@
 #     mode=kindle   用 Kindle 自带的屏保图（默认）
 #     mode=rotate   轮换用户的全部图片（veradroid/screensaver/ 和 Android 的 Screensaver/）
 #     mode=one      只用一张：file=sd/<文件名>（Android 的 Screensaver/）或 file=vd/<文件名>（Kindle 的 veradroid/screensaver/）
+#     mode=cover    正在读的书的封面（微信读书；找不到封面时按“轮换 / Kindle 自带”的老做法）
+#     mode=today    今日卡片（桌面画好的 .vd-today.png，见 saver_today_draw；不是今天画的按老做法）
 # 没有这个文件 = 以前的做法（有用户图就轮换，没有就用 Kindle 自带的），老用户行为不变。
 SAVER_SEL=$SYS/data/media/0/Screensaver/.vd-saver
 # 读选择：设 smode（kindle / rotate / one / 空=旧做法）和 sone（一张图的宿主路径）
@@ -12,7 +14,7 @@ saver_choice() {
     smode=; sone=
     [ -f "$SAVER_SEL" ] && [ ! -L "$SAVER_SEL" ] || return 0
     smode=$(sed -n 's/^mode=\([a-z]*\)$/\1/p' "$SAVER_SEL" | tail -1)
-    case "$smode" in kindle|rotate|one) ;; *) smode= ; return 0 ;; esac
+    case "$smode" in kindle|rotate|one|cover|today) ;; *) smode= ; return 0 ;; esac
     [ "$smode" = one ] || return 0
     sf=$(sed -n 's/^file=\(.*\)$/\1/p' "$SAVER_SEL" | tail -1)
     sname=${sf#*/}
@@ -23,6 +25,38 @@ saver_choice() {
     esac
     [ -n "$sone" ] && [ -f "$sone" ] && [ ! -L "$sone" ] || { sone=; smode=rotate; }   # 那张图被删了：退回轮换
     return 0
+}
+# mode=cover：画正在读的书的封面。找封面、画图都交给 bin/vdminipanel（和 Mini 同一个程序，Mini 的“微信读书封面”屏保一直用它）：
+# 先认微信读书自己存的 standby.png，再按正在读的书 id 在它的缓存里找封面图。Android 的数据从容器的根目录读（冻结了也能读），
+# 容器不在时读 $SYS。最多 4 秒；找不到 / 画不了返回 1，调用的地方接着走老做法。
+# mode=today：桌面画好的“今日卡片”（VeraHome BlocksHome.renderToday：日期、农历、诗句、天气、今天读了多久、继续阅读，
+# 存在 /sdcard/Screensaver/.vd-today.png）。进屏保时 Android 来不及现画，桌面每次回到 / 离开前台时先画好；这里只认今天画的、
+# PNG 头对的那张。画上了设 stoday=1（下面那行底部信息就不再叠：卡片里已经有日期和在读的书）。没有 / 不是今天的：返回 1，按老做法。
+saver_today_draw() {
+    stoday=0
+    st_f=$SYS/data/media/0/Screensaver/.vd-today.png
+    [ -f "$st_f" ] && [ ! -L "$st_f" ] && [ -s "$st_f" ] || { t "screensaver: today card not drawn yet (it is drawn when the launcher comes to the front)"; return 1; }
+    [ "$(dd if="$st_f" bs=4 count=1 2>/dev/null | od -An -tx1 | tr -d ' \n')" = 89504e47 ] || { t "screensaver: today card is not a PNG"; return 1; }
+    st_d=$(date -r "$st_f" +%Y%m%d 2>/dev/null)
+    [ -n "$st_d" ] || st_d=$(date -d "@$(stat -c %Y "$st_f" 2>/dev/null)" +%Y%m%d 2>/dev/null)
+    if [ -z "$st_d" ] || [ "$st_d" != "$(date +%Y%m%d)" ]; then t "screensaver: today card is from ${st_d:-?}, not today: using the usual pictures"; return 1; fi
+    saver_draw "$st_f" "$st_f" 0 && { stoday=1; t "screensaver: today card"; return 0; }
+    t "screensaver: today card could not be drawn"
+    return 1
+}
+saver_cover_draw() {
+    [ -x "$VD/bin/vdminipanel" ] || { t "screensaver: book cover skipped (bin/vdminipanel missing)"; return 1; }
+    scr=$SYS; scp=$(cat "$W/pid" 2>/dev/null)
+    [ -n "$scp" ] && [ -d "/proc/$scp/root/data" ] && scr=/proc/$scp/root
+    scrc=0
+    if type vd_timeout >/dev/null 2>&1; then
+        scout=$(vd_timeout 4 "$VD/bin/vdminipanel" cover --root "$scr" --fallback-root "$SYS" --fb 2>&1) || scrc=$?
+    else
+        scout=$("$VD/bin/vdminipanel" cover --root "$scr" --fallback-root "$SYS" --fb 2>&1) || scrc=$?
+    fi
+    if [ "$scrc" = 0 ]; then t "screensaver: book cover ($scout)"; return 0; fi
+    t "screensaver: book cover not found (rc=$scrc $scout), using the usual pictures"
+    return 1
 }
 # 屏保图片的格式（docs/host-settings.md 第 10 节，fix/saver-formats）。以前只认扩展名 png / jpg / jpeg，别的格式（webp、bmp、gif、
 # 手机拍的 heic）放进去不报错也不显示。现在：
@@ -220,5 +254,50 @@ saver_dir_fix() {
         { printf '%s\n' "$SAVER_NOTE_SD" > "$sdn" && chmod 644 "$sdn" && chown 1023:1023 "$sdn"; } 2>/dev/null || true
     fi
     saver_tree_fix
+    return 0
+}
+
+# 屏保信息条（#257，参考“墨痕”锁屏）：.vd-saver 里有 info=1 时，在画好的屏保底部盖一条白底：
+#   12月13日 星期日 · 在读《书名》 42%
+# 书和进度来自自带阅读器写的 documents/.vdsync/progress.json（docs/progress-sync.md，取最近读的那本）；没有就只写日期。
+saver_info_on() { [ -f "$SAVER_SEL" ] && [ ! -L "$SAVER_SEL" ] && grep -qx 'info=[12]' "$SAVER_SEL" 2>/dev/null; }
+saver_info_book() {   # 设 si_book（书名）和 si_pct（百分比整数，可能为空）
+    si_book=; si_pct=
+    si_pj=/mnt/us/documents/.vdsync/progress.json
+    [ -f "$si_pj" ] && [ ! -L "$si_pj" ] || return 0
+    [ "$(wc -c < "$si_pj" 2>/dev/null)" -le 1048576 ] 2>/dev/null || return 0
+    # VeraHome 写的是每个字段一行的 JSON（toString(1)）：逐本记下 title / percent / ts，留 ts 最大的
+    si_line=$(awk '
+        /"title":/   { t=$0; sub(/^[^:]*: *"/, "", t); sub(/",? *$/, "", t) }
+        /"percent":/ { p=$0; sub(/^[^:]*: */, "", p); sub(/,? *$/, "", p) }
+        /"ts":/      { s=$0; sub(/^[^:]*: */, "", s); sub(/,? *$/, "", s); if (s + 0 > best) { best = s + 0; bt = t; bp = p }; t = ""; p = "" }
+        END { if (bt != "") print bp "\t" bt }' "$si_pj" 2>/dev/null)
+    [ -n "$si_line" ] || return 0
+    si_book=${si_line#*	}
+    si_p=${si_line%%	*}
+    case "$si_p" in ''|*[!0-9.]*) si_pct= ;; *) si_pct=$(awk -v p="$si_p" 'BEGIN { printf "%d", p * 100 + 0.5 }') ;; esac
+    # 书名太长截一截（fbink 一行放不下会折行）；去掉引号转义
+    si_book=$(printf '%s' "$si_book" | sed 's/\\"/"/g' | cut -c1-60)
+}
+saver_info_draw() {
+    [ "${stoday:-0}" = 1 ] && return 0   # 今日卡片里已经有日期和在读的书
+    saver_info_on || return 0
+    [ -x "$FBINK" ] && [ -n "$KFONT" ] && [ -f "$KFONT" ] || return 0
+    si_e=$($FBINK -e 2>/dev/null | tr ';' '\n')
+    si_h=$(printf '%s\n' "$si_e" | sed -n 's/^viewHeight=//p' | head -1); si_wd=$(printf '%s\n' "$si_e" | sed -n 's/^viewWidth=//p' | head -1)
+    [ "${si_h:-0}" -gt 0 ] 2>/dev/null || si_h=1696
+    [ "${si_wd:-0}" -gt 0 ] 2>/dev/null || si_wd=1272
+    si_px=$(( 34 * si_h / 1696 )); si_band=$(( 110 * si_h / 1696 )); si_bot=$(( 36 * si_h / 1696 ))
+    case "$(date +%u 2>/dev/null)" in 1) si_w=一 ;; 2) si_w=二 ;; 3) si_w=三 ;; 4) si_w=四 ;; 5) si_w=五 ;; 6) si_w=六 ;; *) si_w=日 ;; esac
+    si_txt="$(date +%-m月%-d日 2>/dev/null || date +%m月%d日) 星期$si_w"
+    si_book=; grep -qx 'info=2' "$SAVER_SEL" 2>/dev/null || saver_info_book   # info=2：只写日期（#379）
+    if [ -n "$si_book" ]; then
+        si_txt="$si_txt  ·  在读《$si_book》"
+        [ -n "$si_pct" ] && si_txt="$si_txt $si_pct%"
+    fi
+    # 先把底部一条清成白色，再居中写一行字（不闪刷：屏保图刚整屏刷过）
+    "$FBINK" -q -k top=$(( si_h - si_band )),left=0,width=$si_wd,height=$si_band -B WHITE >/dev/null 2>&1
+    "$FBINK" -q -m -t "regular=$KFONT,px=$si_px,top=$(( si_h - si_band + (si_band - si_px) / 2 - si_px / 4 )),bottom=$si_bot" -B WHITE -C BLACK "$si_txt" >/dev/null 2>&1 \
+        && t "screensaver: info line ($si_txt)" || t "screensaver: info line could not be drawn"
     return 0
 }

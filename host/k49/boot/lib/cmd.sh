@@ -220,7 +220,10 @@ diag_upload() {
     rm -f "$tgz"
     echo "$r" > "$d/upload-result.txt"
     if [ -n "$file" ]; then
-        diag_result ok=1 "id=$file"; t "diag upload ok: $file (${sz}B${_insec:+, tls-fallback})"
+        # 带了反馈文字的：服务器建了一条正式反馈，回编号和查询进度用的 key（桌面存起来，“我的反馈”里看进度）
+        _fid=$(printf '%s' "$r" | sed -n 's/.*"feedback_id" *: *\([0-9]\{1,9\}\).*/\1/p' | head -1)
+        _fkey=$(printf '%s' "$r" | sed -n 's/.*"fb_key" *: *"\([A-Za-z0-9_-]\{8,64\}\)".*/\1/p' | head -1)
+        diag_result ok=1 "id=$file" ${_fid:+"fb=$_fid"} ${_fkey:+"fbkey=$_fkey"}; t "diag upload ok: $file (${sz}B${_insec:+, tls-fallback})"
     else
         # 原因只留普通字符（会显示在桌面上），最多 120 个
         e=$(printf '%s' "$r" | tr '\n' ' ' | tr -cd 'A-Za-z0-9 .:=,_/()-' | cut -c1-120)
@@ -450,7 +453,7 @@ bg_trim_pkg() {
     _bt_prev=$1; _bt_new=$2
     [ -n "$_bt_prev" ] && [ "$_bt_prev" != "$_bt_new" ] || return 0
     case "$_bt_prev" in
-        ''|*[!A-Za-z0-9._]*|home|com.veradroid.home|com.veradroid.ime|android|com.android.systemui) return 0 ;;
+        ''|*[!A-Za-z0-9._]*|home|com.veradroid.home|com.veradroid.home.*|com.veradroid.ime|android|com.android.systemui) return 0 ;;
     esac
     [ -f "$W/frozen" ] || [ -f "$W/saver_frozen" ] || [ -f "$W/idlefz" ] && return 0
     _bt_now=$(date +%s)
@@ -500,6 +503,7 @@ cmd_listen() {
     [ ${#CMD_TOK} -ge 16 ] || CMD_TOK=$(head -c 16 /dev/urandom 2>/dev/null | od -An -tx1 | tr -d ' \n')
     [ ${#CMD_TOK} -ge 16 ] || CMD_TOK=
     # Host-side senders (action.sh gestures, test harness) read the secret from here. $W is not bound into the container, so no app sees it.
+    echo "thaw $(ls -ln "$VD/boot/veradroid.sh" "$VD/boot/lib" 2>/dev/null | cksum | cut -d' ' -f1)" > $W/cmd.caps 2>/dev/null   # 这个监听认 thaw（书库入口的快速恢复看它，老监听没有这个文件就走原路）
     if [ -n "$CMD_TOK" ]; then ( umask 077; printf '%s\n' "$CMD_TOK" > $W/cmd.tok.$$ ) 2>/dev/null && mv -f $W/cmd.tok.$$ $W/cmd.tok 2>/dev/null; chmod 600 $W/cmd.tok 2>/dev/null; else rm -f $W/cmd.tok; fi
     while :; do
         if ! read -r c a <&3; then
@@ -522,19 +526,32 @@ cmd_listen() {
         # Kindle-side scripts (action.sh, test harness) read the secret from $W/cmd.tok (host-only, not visible in the container).
         # Left open on purpose: exit / fg / status / light / warmth / poke ..., "storage info", and stop / restart: Android's own
         # android_reboot (small-patches.py) writes those two into the FIFO and cannot carry the secret.
-        case "$c" in reclaim|appset|compile|dns|localupdate|storage|directboot)
+        case "$c" in reclaim|appset|compile|dns|localupdate|storage|directboot|rollback|thaw)
             _need=1; [ "$c" = storage ] && case "$a" in info|"info "*) _need=0 ;; esac
             [ $trusted = 1 ] || [ $_need = 0 ] || { t "cmd: '$c' refused from the FIFO (writable by every app; needs the host secret)"; continue; } ;;
         esac
         case "$c" in
+        thaw)    # 书库入口发现 Android 冻着（veradroid.sh 开头的快速路径）：在这里接着恢复。本监听早就加载了全部库，fork 一个子 shell
+                 # 直接调 vd_resume，省掉新起 sh 读 1.1 MB 库的那 1 秒多。子 shell 里关掉 FIFO（新监听由 start_helpers 再起）。
+                 if [ -f $W/frozen ] && type vd_resume >/dev/null 2>&1; then
+                     ( trap - TERM INT; exec 3>&- 3<&-; VD_SELF=$(sh -c 'echo $PPID'); APP=home; THAW_OPENED=; THAW_STAY=; settings_load
+                       t "fast thaw: resuming from the command listener"
+                       vd_resume
+                       t "fast thaw: android was not frozen after all, starting the normal way"
+                       cd / && exec setsid sh "$VD/boot/veradroid.sh" home ) </dev/null >>$LOG 2>&1 &
+                 else t "cmd: thaw ignored (android is not frozen)"; fi ;;
         exit)    # 锁屏编译中用户自己回 Kindle（锁屏上的按钮 / 手势）：记一条正常结束，下次进来照常锁屏接着编（compile.sh compile_lock_failed_before）
                  _ce_p=$(sed -n 's/^pkg=//p' "$X/ctl/compile.lockui" 2>/dev/null)
                  [ -n "$_ce_p" ] && t "compile: unlocked the screen after $_ce_p (user went back to Kindle, will continue next time)"
-                 do_exit ;;
+                 # 在子 shell 里做（性能）：do_exit 冻结完以 exit 0 收尾，以前直接在监听里调，监听跟着退出，冻结期间就没有监听了，
+                 # 书库入口的快速恢复（thaw）用不上。冻结成功：监听留着等下次 thaw；停掉 Android 的分支（stop.sh）照旧连监听一起清掉。
+                 ( trap - TERM INT; do_exit ) </dev/null
+                 [ -f $W/frozen ] || exit 0 ;;
         usbswitch) type usb_switch >/dev/null 2>&1 && usb_switch ;;   # 插线提示里点了“切换”：回到 Kindle 进 USB 传输（usb.sh）
         usbnoask)  type usb_noask >/dev/null 2>&1 && usb_noask ;;     # 插线提示里点了“不再询问”
         stop)    do_stop ;;
         restart) do_restart ;;
+        rollback) type vd_rollback_request >/dev/null 2>&1 && vd_rollback_request && do_restart ;;   # 回到上一版（rollback.sh；要宿主密钥）
         diag)    ( diag_save; touch $X/ctl/diag.done ) 3>&- & ;;
         diag-upload) ( diag_upload ) 3>&- & ;;        # 保存诊断并把归档上传到服务器 data/diagnostics
         feedback)    ( diag_upload note ) 3>&- & ;;   # 同上，另把用户在“问题反馈”里写的话（ctl/feedback.txt）放进归档
@@ -587,7 +604,7 @@ cmd_listen() {
         ctlack)  ctl_ack "$a" fifo ;;
         hostsvc_kick)
             case "$a" in
-                act.panel|act.home|act.switch|act.appopt|act.back)
+                act.panel|act.home|act.switch|act.appopt|act.back|act.stats)
                     ( adb_sh_t 8 'am startservice com.veradroid.home/.HostService' >/dev/null 2>&1 || true
                       usleep 250000 2>/dev/null || sleep 1
                       [ -e "$X/ctl/$a" ] && : > "$X/ctl/.$a.rk.$$" && mv -f "$X/ctl/.$a.rk.$$" "$X/ctl/$a" 2>/dev/null || true ) </dev/null >/dev/null 2>&1 3>&- & ;;
@@ -603,7 +620,14 @@ cmd_listen() {
         light)   numeric "$a" && light_set "$a" ;;
         lightauto) case "$a" in 0|1) [ "$a" = 1 ] && rm -f $W/fl.auto_off; vd_timeout 5 lipc-set-prop -i com.lab126.powerd flAuto "$a" 2>/dev/null; status_write ;; esac ;;   # 自动调整亮度（有光线传感器的机型）
         warmth)  numeric "$a" && { vd_timeout 5 lipc-set-prop -i com.lab126.powerd currentAmberLevel "$a" >/dev/null 2>&1 || { usleep 80000; vd_timeout 5 lipc-set-prop -i com.lab126.powerd currentAmberLevel "$a" >/dev/null 2>&1; }; status_patch warmth "$a"; } ;;
+        # 手机管理网页的“翻页遥控”：当作按了一下翻页键（1 下一页 / 0 上一页），应用优化里的“翻页键点屏幕 / 滚一屏”照样生效
+        pagekey) case "$a" in 0|1) [ -p $W/inject ] && echo "pagekey $a" 1<>$W/inject 2>/dev/null ;; esac ;;
         sleeptime) numeric "$a" && [ "$a" -ge 60 ] && vd_timeout 5 lipc-set-prop -i com.lab126.powerd screenSaverTimeout "$a" ;;
+        # 网页认证登录完以后（桌面 PortalActivity “完成”）：马上再查一次网络，不等 10 分钟的定时检查
+        netcheck) type net_heal_kick >/dev/null 2>&1 && net_heal_kick user ;;
+        # 触摸锁（下拉面板“触摸锁”）：veradroid-input 看到 $W/touchlock 就把屏幕触摸整段吞掉，翻页键、蓝牙翻页器照常。
+        # 休眠后唤醒（sleep.sh）和重新启动 Android 时自动解开，免得用户以为屏幕坏了
+        touchlock) case "$a" in 1) : > "$W/touchlock"; t "touch lock on (wake from sleep unlocks)" ;; 0) rm -f "$W/touchlock"; t "touch lock off" ;; esac ;;
         sleepnow) vd_timeout 5 lipc-set-prop -i com.lab126.powerd powerButton 1 >/dev/null 2>&1 || vd_timeout 5 powerd_test -p >/dev/null 2>&1 ;;
         # 命令 FIFO 是 666（Android 里任何应用都能写）：端口要限在 1024–65535，否则一个应用就能让 Kindle 的防火墙放行 22 等宿主自己的端口
         fwd)     numeric "$a" && [ ${#a} -le 5 ] && [ "$a" -ge 1024 ] && [ "$a" -le 65535 ] && fwd_on "$a" ;;
@@ -613,7 +637,13 @@ cmd_listen() {
             # 这里以前内联着旧流程：先 stop.sh（卸载 loop 系统盘）再 mv data/media，PW5 / KT5 / KT6 上 Android 里的书会被一起删掉。
             if [ -f "$VD/boot/uninstall.sh" ]; then
                 if cp -f "$VD/boot/uninstall.sh" /tmp/vd-uninstall.sh && chmod 755 /tmp/vd-uninstall.sh; then
-                    ( cd / && setsid sh /tmp/vd-uninstall.sh ) </dev/null >/dev/null 2>&1 3>&- &
+                    # 两次 fork：卸载脚本归 init 收养，不再是命令监听的子进程（它一开头要停掉 veradroid.sh 及其子进程，以前就在监听进程底下，
+                    # 会连自己一起停掉）；老固件没有 setsid 时不用它（以前直接失败，什么都没卸）（2026-12-17 审查）
+                    if command -v setsid >/dev/null 2>&1; then
+                        ( ( cd / && exec setsid sh /tmp/vd-uninstall.sh ) & ) </dev/null >/dev/null 2>&1 3>&-
+                    else
+                        ( ( cd / && trap '' HUP && exec sh /tmp/vd-uninstall.sh ) & ) </dev/null >/dev/null 2>&1 3>&-
+                    fi
                 else
                     t "uninstall: failed to copy uninstall.sh"
                 fi
@@ -622,12 +652,13 @@ cmd_listen() {
             fi ;;
         appdirs) # create/repair per-app download dirs (WeRead writes /sdcard/WeRead)
             case "$a" in ''|*[!A-Za-z0-9._]*) ;; *)
-                mkdir -p $SYS/data/media/0/WeRead $SYS/data/media/0/Download 2>/dev/null
-                chmod 777 $SYS/data/media/0 $SYS/data/media/0/WeRead $SYS/data/media/0/Download 2>/dev/null
-                mkdir -p "$SYS/data/media/0/Android/data/$a" 2>/dev/null
-                chmod 777 "$SYS/data/media/0/Android/data/$a" 2>/dev/null
-                app_files_dir_fix "$a"
-                t "appdirs $a: WeRead/Android/data writable" ;;
+                # 每次打开应用都会来，排在 fg 前面（性能）：放后台做，不挡住后面的 fg / 显示参数
+                ( mkdir -p $SYS/data/media/0/WeRead $SYS/data/media/0/Download 2>/dev/null
+                  chmod 777 $SYS/data/media/0 $SYS/data/media/0/WeRead $SYS/data/media/0/Download 2>/dev/null
+                  mkdir -p "$SYS/data/media/0/Android/data/$a" 2>/dev/null
+                  chmod 777 "$SYS/data/media/0/Android/data/$a" 2>/dev/null
+                  app_files_dir_fix "$a" ) </dev/null >/dev/null 2>&1 3>&- &
+                t "appdirs $a: WeRead/Android/data writable (background)" ;;
             esac ;;
         uninstallapp) # 卸载普通应用：宿主 root 跑 pm uninstall，避免 deletePackage 需要 observer
             case "$a" in ''|*[!A-Za-z0-9._]*) ;; *)

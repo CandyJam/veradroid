@@ -37,9 +37,9 @@ final class BlocksCards {
 
     static final String KEY = "blk_cards";
     static final String DEFAULT = "masthead,continue,recent,today";
-    static final String[] IDS = { "masthead", "continue", "today", "stats", "recent", "clock", "calendar", "weather", "poem", "apps" };
-    static final String[] NAMES = { "刊头（日期 / 农历 / 每日一句）", "继续阅读", "今日小票", "阅读统计", "最近阅读", "时钟与日期", "日历", "天气", "每日诗词", "快捷应用" };
-    static final String[] EN = { "Masthead", "Continue", "Today", "Reading stats", "Recent", "Clock", "Calendar", "Weather", "Daily poem", "Quick apps" };
+    static final String[] IDS = { "masthead", "continue", "today", "stats", "recent", "clock", "calendar", "weather", "poem", "apps", "vocab" };
+    static final String[] NAMES = { "刊头（日期 / 农历 / 每日一句）", "继续阅读", "今日小票", "阅读统计", "最近阅读", "时钟与日期", "日历", "天气", "每日诗词", "快捷应用", "生词复习（Kindle 和阅读器里查过的词）" };
+    static final String[] EN = { "Masthead", "Continue", "Today", "Reading stats", "Recent", "Clock", "Calendar", "Weather", "Daily poem", "Quick apps", "Words" };
 
     static List<String> order(Context c) {
         android.content.SharedPreferences sp = Store.prefs(c, "home");
@@ -54,7 +54,9 @@ final class BlocksCards {
         return out;
     }
 
-    static void save(Context c, List<String> l) { Store.prefs(c, "home").edit().putString(KEY, TextUtils.join(",", l)).apply(); }
+    // 同时记下 deco_v1：用户自己存过的排列已经是“看过刊头 / 小票之后”的选择。以前新装的人从没存过排列、也没有这个记号，
+    // 第一次移除小票一存，下次 order() 就当成老用户补回刊头和小票——移除了又冒出来
+    static void save(Context c, List<String> l) { Store.prefs(c, "home").edit().putString(KEY, TextUtils.join(",", l)).putBoolean("deco_v1", true).apply(); }
 
     static String name(Context c, String id) {
         for (int i = 0; i < IDS.length; i++) if (IDS[i].equals(id)) return NAMES[i];
@@ -104,6 +106,7 @@ final class BlocksCards {
     private static int[] pxReuse;
     private static java.nio.MappedByteBuffer sFbMap;
     private static long sFbLen = -1;
+    private static String sFbPath;
     private static int sampleW, sampleH;
 
     private static byte[][] ensureSampleBuf(byte[][] reuse, int len) {
@@ -116,11 +119,11 @@ final class BlocksCards {
 
     private static java.nio.MappedByteBuffer cachedMap(File f, long need) throws Exception {
         long flen = f.length();
-        if (sFbMap != null && sFbLen == flen && sFbMap.capacity() >= need) return sFbMap;
+        if (sFbMap != null && sFbLen == flen && f.getPath().equals(sFbPath) && sFbMap.capacity() >= need) return sFbMap;
         java.io.RandomAccessFile raf = new java.io.RandomAccessFile(f, "r");
         try {
             java.nio.MappedByteBuffer m = raf.getChannel().map(java.nio.channels.FileChannel.MapMode.READ_ONLY, 0, need);
-            sFbMap = m; sFbLen = flen;
+            sFbMap = m; sFbLen = flen; sFbPath = f.getPath();
             return m;
         } finally { raf.close(); }
     }
@@ -130,12 +133,32 @@ final class BlocksCards {
             android.util.DisplayMetrics dm = new android.util.DisplayMetrics();
             ((android.view.WindowManager) c.getSystemService(Context.WINDOW_SERVICE)).getDefaultDisplay().getRealMetrics(dm);
             int w = dm.widthPixels, h = dm.heightPixels;
+            int step = Math.max(2, w / 260);
+            // #287：黑白机型默认走 Y8 直通（/dev/kfb/y8.ok），画面在 fb.y8（每点 1 字节、只有一份、桌面能读）；
+            // 原来的 fb（RGBA 两页）只有 system 能读，桌面打不开，“继续阅读”从来取不到离开时的画面，只能显示图标。
+            File y8 = new File(HostLink.KFB + "fb.y8");
+            if (new File(HostLink.KFB + "y8.ok").exists() && y8.canRead() && y8.length() >= (long) w * h) {
+                java.nio.MappedByteBuffer mb = cachedMap(y8, (long) w * h);
+                sampleW = w / step; sampleH = h / step;
+                byte[][] out = ensureSampleBuf(forHome ? homeSample : capSample, sampleW * sampleH);
+                if (forHome) homeSample = out; else capSample = out;
+                int needLine = (sampleW - 1) * step + 1;
+                if (lineReuse == null || lineReuse.length < needLine) lineReuse = new byte[needLine];
+                byte[] line = lineReuse;
+                for (int y = 0; y < sampleH; y++) {
+                    mb.position(y * step * w);
+                    mb.get(line, 0, needLine);
+                    int base = y * sampleW;
+                    for (int x = 0, o = 0; x < sampleW; x++, o += step) out[0][base + x] = line[o];
+                }
+                return out;
+            }
             File f = new File(HostLink.KFB + "fb");
+            if (!f.canRead()) return null;
             long page = (long) w * h * 4;
             int pages = new File(HostLink.KFB + "onepage").exists() ? 1 : 2;
             if (f.length() < page * pages) return null;
             java.nio.MappedByteBuffer mb = cachedMap(f, page * pages);
-            int step = Math.max(2, w / 260);
             sampleW = w / step; sampleH = h / step;
             byte[][] out = ensureSampleBuf(forHome ? homeSample : capSample, sampleW * sampleH);
             if (forHome) homeSample = out; else capSample = out;
@@ -198,17 +221,16 @@ final class BlocksCards {
             pick = d1 > d0 ? 1 : 0;
             if (Math.max(d0, d1) == 0) return;   // 画面与离开主页时一致：应用没画过新帧
         }
-        final int w = sampleW, h = sampleH;
-        final byte[] snap = java.util.Arrays.copyOf(now[pick], now[pick].length);
+        // 缩略图当场做好放进缓存（约九万个点，几毫秒）：主页这一帧马上就要画“继续阅读”卡片。以前放到后台线程做，
+        // 卡片先画、图后到，第一次总是显示应用图标，之后每次显示的都是上一次离开时的画面（#287）。PNG 编码和落盘仍在后台。
+        int w = sampleW, h = sampleH, n = w * h;
+        byte[] snap = now[pick];
+        if (pxReuse == null || pxReuse.length != n) pxReuse = new int[n];
+        int[] px = pxReuse;
+        for (int i = 0; i < n; i++) { int v = snap[i] & 255; px[i] = 0xff000000 | (v << 16) | (v << 8) | v; }
+        final Bitmap bm = Bitmap.createBitmap(px, w, h, Bitmap.Config.RGB_565);
+        thumb = bm; thumbPkg = pkg; thumbVer++;
         fbExec.execute(new Runnable() { @Override public void run() {
-            int n = w * h;
-            if (pxReuse == null || pxReuse.length != n) pxReuse = new int[n];
-            int[] px = pxReuse;
-            for (int i = 0; i < n; i++) { int v = snap[i] & 255; px[i] = 0xff000000 | (v << 16) | (v << 8) | v; }
-            final Bitmap bm = Bitmap.createBitmap(px, w, h, Bitmap.Config.RGB_565);
-            ui.post(new Runnable() { @Override public void run() {
-                thumb = bm; thumbPkg = pkg;
-            } });
             File out = new File(Store.cache("lastapp"), "thumb.png");
             File tmp = new File(Store.cache("lastapp"), "thumb.png.tmp");
             FileOutputStream o = null;
@@ -220,7 +242,8 @@ final class BlocksCards {
             } finally {
                 try { if (o != null) o.close(); } catch (Throwable ignored) { }
             }
-            if (ok) tmp.renameTo(out); else tmp.delete();
+            if (ok && tmp.renameTo(out)) Store.prefs(app, "home").edit().putString("la_thumb_pkg", pkg).apply();
+            else tmp.delete();
         } });
     }
 
@@ -248,11 +271,14 @@ final class BlocksCards {
 
     private static Bitmap thumb;
     private static String thumbPkg;
+    /** 缩略图每换一张加一，放进“继续阅读”卡片的缓存键：图换了卡片就重画。 */
+    static int thumbVer;
 
     static Bitmap lastAppThumb(Context c, String pkg) {
         if (thumb != null && pkg.equals(thumbPkg)) return thumb;
         File f = new File(Store.cache("lastapp"), "thumb.png");
-        if (!f.isFile()) return null;
+        // 盘上那张是别的应用的（换了阅读应用、上次还没存好）：宁可显示图标，不张冠李戴
+        if (!f.isFile() || !pkg.equals(Store.prefs(c, "home").getString("la_thumb_pkg", ""))) return null;
         thumb = BitmapFactory.decodeFile(f.getAbsolutePath());
         thumbPkg = pkg;
         return thumb;
@@ -454,17 +480,30 @@ final class BlocksCards {
                 if (q.length() == 0) return;
                 VeraToast.show(a, "正在查找…");
                 new Thread(new Runnable() { @Override public void run() {
-                    String body = null;
-                    try { body = httpGet("https://geocoding-api.open-meteo.com/v1/search?count=8&language=zh&format=json&name=" + java.net.URLEncoder.encode(q, "UTF-8")); } catch (Throwable ignored) { }
+                    // 地名库里中国的城市多半叫“××市”：搜“淮安”只出来福建、云南两个村子，江苏淮安市要搜“淮安市”（群里：填了淮安省份不对）。
+                    // 没写“市 / 县 / 区…”时两种都搜，合并去重，按人口从多到少排（大城市在最前面）
+                    java.util.List<String> qs = new ArrayList<String>();
+                    qs.add(q);
+                    if (q.matches(".*[\\u4e00-\\u9fff]$") && !q.matches(".*[市县区州镇乡村旗盟]$")) qs.add(q + "市");
                     final List<String[]> res = new ArrayList<String[]>();
-                    try {
-                        org.json.JSONArray arr = new org.json.JSONObject(body).getJSONArray("results");
-                        for (int i = 0; i < arr.length(); i++) {
-                            org.json.JSONObject o = arr.getJSONObject(i);
-                            String label = o.optString("name") + "（" + o.optString("admin1", "") + (o.optString("country", "").length() > 0 ? " · " + o.optString("country") : "") + "）";
-                            res.add(new String[] { label, o.optString("name"), String.valueOf(o.getDouble("latitude")), String.valueOf(o.getDouble("longitude")) });
-                        }
-                    } catch (Throwable ignored) { }
+                    final java.util.Map<String, Long> pop = new java.util.HashMap<String, Long>();
+                    for (String qq : qs) {
+                        String body = null;
+                        try { body = httpGet("https://geocoding-api.open-meteo.com/v1/search?count=8&language=zh&format=json&name=" + java.net.URLEncoder.encode(qq, "UTF-8")); } catch (Throwable ignored) { }
+                        try {
+                            org.json.JSONArray arr = new org.json.JSONObject(body).getJSONArray("results");
+                            for (int i = 0; i < arr.length(); i++) {
+                                org.json.JSONObject o = arr.getJSONObject(i);
+                                String lat = String.valueOf(o.getDouble("latitude")), lon = String.valueOf(o.getDouble("longitude"));
+                                if (pop.containsKey(lat + "," + lon)) continue;
+                                pop.put(lat + "," + lon, o.optLong("population", 0));
+                                String label = o.optString("name") + "（" + o.optString("admin1", "") + (o.optString("country", "").length() > 0 ? " · " + o.optString("country") : "") + "）";
+                                res.add(new String[] { label, o.optString("name"), lat, lon });
+                            }
+                        } catch (Throwable ignored) { }
+                    }
+                    java.util.Collections.sort(res, new java.util.Comparator<String[]>() { @Override public int compare(String[] x, String[] y) {
+                        return Long.compare(pop.get(y[2] + "," + y[3]), pop.get(x[2] + "," + x[3])); } });
                     ui.post(new Runnable() { @Override public void run() {
                         if (a.isFinishing()) return;
                         if (res.isEmpty()) { VeraToast.show(a, "没找到（没有网络，或者换个写法）"); return; }
@@ -531,8 +570,14 @@ final class BlocksCards {
             }
         }
         if (poems.isEmpty()) return null;
+        List<String[]> use = poems;
+        if (Store.prefs(c, "home").getBoolean("poem_zh", false)) {   // 只要中文（#270）
+            use = new ArrayList<String[]>();
+            for (String[] f : poems) if (f[2].length() > 0 && Character.UnicodeBlock.of(f[2].charAt(0)) == Character.UnicodeBlock.CJK_UNIFIED_IDEOGRAPHS) use.add(f);
+            if (use.isEmpty()) use = poems;
+        }
         int day = (int) ((System.currentTimeMillis() + TimeZoneOffset()) / 86400000L);
-        return poems.get(Math.abs(day) % poems.size());
+        return use.get(Math.abs(day) % use.size());
     }
     private static long TimeZoneOffset() { return java.util.TimeZone.getDefault().getOffset(System.currentTimeMillis()); }
 
@@ -657,6 +702,8 @@ final class BlocksCards {
         int y = cal.get(Calendar.YEAR), m = cal.get(Calendar.MONTH) + 1, d = cal.get(Calendar.DAY_OF_MONTH);
         String[] l = Lunar.lunar(y, m, d);
         String t = Lunar.term(y, m, d);
+        if (!"zh".equals(L.lang()))   // 英日文：日期按语言格式，农历 / 节气换写法（docs/i18n.md）
+            return L.dateFormat("M月d日 EEE").format(cal.getTime()) + (l != null ? "  " + Lunar.label(l) : "") + (t != null ? "  " + Lunar.termShow(t) : "");
         return m + "月" + d + "日  星期" + weekday(cal) + (l != null ? "  农历" + l[0] + l[1] : "") + (t != null ? "  " + t : "");
     }
 

@@ -5,7 +5,7 @@
 PATH=/usr/bin:/bin:/usr/sbin:/sbin:$PATH; export PATH
 set -u
 
-MANAGER_VER="1.0.0"
+MANAGER_VER="1.1.0"
 VD_TOP="${VD_TOP:-/mnt/base-us}"
 VD_US="${VD_US:-/mnt/us}"
 VD_DIR="${VD_DIR:-$VD_TOP/veradroid}"
@@ -98,8 +98,223 @@ ui_init() {
         UI_FB=
     fi
 }
+# ---- 屏幕文字的语言（docs/i18n.md）：画到屏幕上的字（ui_draw / eips）按中文原文查 mgr_tab 换成英文 / 日文；终端输出照旧中文
+# 语言：环境变量 VD_LANG > settings.conf 的 VD_LANG > 宿主写的副本 veradroid/state/lang > Kindle 自己的语言；都没有 = 中文。查表和安装器的 vp_tr 是同一套
+mgr_lang() {
+    vl_=${VD_LANG:-}
+    [ -n "$vl_" ] || vl_=$(sed -n 's/^VD_LANG=//p' "$VD_SYS/settings.conf" 2>/dev/null | tail -1)
+    [ -n "$vl_" ] || vl_=$(head -c 8 "$VD_DIR/state/lang" 2>/dev/null)
+    vl_=$(printf '%s' "$vl_" | tr -d ' \t\r\n')
+    case "$vl_" in en|ja|zh) echo "$vl_"; return 0 ;; esac
+    vk_=$(sed -n 's/^[A-Z_]*LANG=//p;s/^LC_ALL=//p' "${VD_KLOCALE:-/var/local/system/locale}" 2>/dev/null | head -1 | tr -d ' "\r')
+    case "$vk_" in ja*) echo ja ;; zh*|'') echo zh ;; [a-z][a-z]*) echo en ;; *) echo zh ;; esac
+}
+mgr_tr() {
+    [ -n "${MGR_LANG:-}" ] || MGR_LANG=$(mgr_lang)
+    if [ "$MGR_LANG" = zh ]; then printf '%s' "$1"; return 0; fi
+    case "$1" in *[!\ -~]*) ;; *) printf '%s' "$1"; return 0 ;; esac
+    { mgr_tab; printf '\001\n%s' "$1"; } | awk -v L="$MGR_LANG" '
+        function tr1(s,    i, k, v, n, f, p, pos, ok, vals, j, out, rest, q, a, b) {
+            if (s in X) return X[s]
+            for (i = 1; i <= np; i++) {
+                k = PK[i]; n = split(k, f, /\{[0-9]\}/)
+                if (index(s, f[1]) != 1) continue
+                pos = length(f[1]) + 1; ok = 1
+                for (j = 2; j <= n; j++) {
+                    rest = substr(s, pos)
+                    if (j == n) { if (f[j] == "") { vals[j - 1] = rest; pos = length(s) + 1; break }
+                                  if (length(rest) <= length(f[j]) || substr(rest, length(rest) - length(f[j]) + 1) != f[j]) { ok = 0; break }
+                                  vals[j - 1] = substr(rest, 1, length(rest) - length(f[j])); pos = length(s) + 1; break }
+                    q = index(rest, f[j]); if (q <= 1) { ok = 0; break }
+                    vals[j - 1] = substr(rest, 1, q - 1); pos += q - 1 + length(f[j])
+                }
+                if (!ok) continue
+                out = PV[i]; j = 0
+                while (match(out, /\{[0-9]\}/)) { v = substr(out, RSTART + 1, 1) + 1; a = substr(out, 1, RSTART - 1); b = substr(out, RSTART + RLENGTH); out = a tr1(vals[v]) b }
+                return out
+            }
+            return s
+        }
+        BEGIN { FS = "\t" }
+        !body && $0 == "\001" { body = 1; next }
+        !body { if ($0 ~ /^#/ || NF < 2) next; v = (L == "ja" && NF >= 3 && $3 != "") ? $3 : $2
+                if ($1 ~ /\{[0-9]\}/) { np++; PK[np] = $1; PV[np] = v } else X[$1] = v; next }
+        { lines[++nl] = $0 }
+        END { for (i = 1; i <= nl; i++) { printf "%s", tr1(lines[i]); if (i < nl) printf "\n" } }'
+}
+# 译文表：中文原文<TAB>English<TAB>日本語（{0} {1} 是变量，具体的句式放在笼统的前面）
+mgr_tab() {
+    cat <<'MGR_TAB_END'
+# BEGIN mgr_tab
+# == 标题（ui_banner / ui_finish 补画；终端菜单编号已去掉） ==
+VeraDroid 完整版管理工具	VeraDroid Manager	VeraDroid 管理ツール
+安装 VeraDroid 完整版（保留用户数据）	Install VeraDroid (keep data)	VeraDroid のインストール（データ保持）
+完整重装 VeraDroid（清空旧镜像）	Clean reinstall VeraDroid	VeraDroid のクリーン再インストール
+检查在线更新（只读）	Check for updates (read-only)	アップデートの確認（読み取りのみ）
+在线更新 VeraDroid（保留设置）	Update VeraDroid (keep settings)	VeraDroid のアップデート（設定保持）
+卸载 VeraDroid 完整版	Uninstall VeraDroid	VeraDroid のアンインストール
+深度系统诊断	System diagnosis	システム詳細診断
+隐私安全诊断日志上传	Upload diagnostic log (privacy-safe)	診断ログのアップロード（個人情報なし）
+一键修复与性能优化	Quick fix and tuning	ワンタップ修復と最適化
+启动 VeraDroid	Start VeraDroid	VeraDroid の起動
+停止 VeraDroid（回到 Kindle）	Stop VeraDroid (back to Kindle)	VeraDroid の停止（Kindle に戻る）
+回到上一版	Back to previous version	前のバージョンに戻す
+当前状态 / Status	Status	現在の状態
+主菜单 — 请选择操作	Main menu: choose an action	メインメニュー：操作を選択
+{0}（续）	{0} (cont.)	{0}（続き）
+# eips 退回路径（没有 fbink）：ui_banner 用 ui_line 画，带两个空格和编号
+  VeraDroid Manager v{0} / 完整版管理工具	  VeraDroid Manager v{0}	  VeraDroid 管理ツール v{0}
+  1. 安装 VeraDroid 完整版（保留用户数据）	  1. Install VeraDroid (keep data)	  1. VeraDroid のインストール（データ保持）
+  2. 完整重装 VeraDroid（清空旧镜像）	  2. Clean reinstall VeraDroid	  2. VeraDroid のクリーン再インストール
+  3. 检查在线更新（只读）	  3. Check for updates (read-only)	  3. アップデートの確認（読み取りのみ）
+  4. 在线更新 VeraDroid（保留设置）	  4. Update VeraDroid (keep settings)	  4. VeraDroid のアップデート（設定保持）
+  5. 卸载 VeraDroid 完整版	  5. Uninstall VeraDroid	  5. VeraDroid のアンインストール
+  6. 深度系统诊断	  6. System diagnosis	  6. システム詳細診断
+  7. 隐私安全诊断日志上传	  7. Upload diagnostic log (privacy-safe)	  7. 診断ログのアップロード（個人情報なし）
+  8. 一键修复与性能优化	  8. Quick fix and tuning	  8. ワンタップ修復と最適化
+# == 结束提示（ui_finish） ==
+【等待确认】10 秒后、2 分钟内再点一次同一项	[Waiting] Tap the same item again after 10 s, within 2 min	【確認待ち】10 秒後〜2 分以内に同じ項目をもう一度タップ
+【完成】按主页键返回 Kindle	[Done] Press Home to return to Kindle	【完了】ホームボタンで Kindle に戻ります
+【出错】错误码 {0}：请在 KUAL 里点「上传诊断日志」，把编号发给我们	[Error] Code {0}: in KUAL tap "Upload diagnostic log" and send us the ID	【エラー】コード {0}：KUAL で「Upload diagnostic log」をタップし、番号をお知らせください
+# == 确认（confirm_twice） ==
+已取消，什么都没改	Cancelled, nothing changed	キャンセルしました。何も変更していません
+【需要确认】10 秒后、2 分钟内在 KUAL 里再点一次同一项才会执行	[Confirm] Tap the same item in KUAL again after 10 s, within 2 min, to proceed	【確認】10 秒後〜2 分以内に KUAL で同じ項目をもう一度タップすると実行します
+不想做：什么都不用点，2 分钟后自动作废	To cancel, do nothing; it expires in 2 min	やめる場合は何もしないでください。2 分後に自動で無効になります
+完整重装会删掉 Android 系统盘里的应用和数据（Kindle 的书不动），再重新下载安装	Clean reinstall deletes the apps and data on the Android system disk (Kindle books are untouched), then downloads and installs again	クリーン再インストールは Android システムディスクのアプリとデータを削除し（Kindle の本はそのまま）、再ダウンロードしてインストールします
+卸载完整版：Android 里的书和账号会留在 veradroid/backup，Kindle 的书不动	Uninstall: books and accounts in Android are kept in veradroid/backup; Kindle books are untouched	アンインストール：Android 内の本とアカウントは veradroid/backup に残り、Kindle の本はそのままです
+彻底卸载：连同保留的书、微信读书下载、账号、字体、屏保和日志一起删掉，删了找不回来（Kindle 自己的书不动）	Uninstall everything: kept books, WeChat Read downloads, accounts, fonts, screensavers and logs are deleted for good (Kindle's own books are untouched)	完全アンインストール：保存した本、微信読書のダウンロード、アカウント、フォント、スクリーンセーバー、ログもすべて削除され、元に戻せません（Kindle 自体の本はそのまま）
+回到 {0}：书和应用数据不动，之后自动更新只提醒、不自动装	Go back to {0}: books and app data stay; auto-update will only notify, not install	{0} に戻します：本とアプリのデータはそのままです。以後の自動アップデートは通知のみで、自動インストールしません
+# == 通用 / 停止容器 / 清理 ==
+[INFO] 停止运行中的 VeraDroid 容器...	[INFO] Stopping the running VeraDroid container...	[INFO] 実行中の VeraDroid コンテナを停止しています...
+[DRY-RUN] 将释放嵌套 loop 设备、swap 与挂载点	[DRY-RUN] Would release nested loop devices, swap and mount points	[DRY-RUN] ネストした loop デバイス、swap、マウントポイントを解放する予定
+[ERR] Mini 系统盘还挂着，未删除（请先在 Mini 里返回 Kindle）	[ERR] Mini system disk is still mounted, not deleted (go back to Kindle from Mini first)	[ERR] Mini のシステムディスクがマウント中のため削除していません（先に Mini で Kindle に戻ってください）
+[DRY-RUN] 将恢复 preventScreenSaver=0、Wi-Fi 与 Kindle framework	[DRY-RUN] Would restore preventScreenSaver=0, Wi-Fi and the Kindle framework	[DRY-RUN] preventScreenSaver=0、Wi-Fi、Kindle framework を復元する予定
+# == 安装器（run_installer） ==
+正在下载安装器 {0}（先试国内镜像）...	Downloading installer {0} (trying the China mirror first)...	インストーラ {0} をダウンロード中（まず中国国内ミラーを試行）...
+[ERR] 下载安装器失败：请确认 Kindle 已连上 Wi-Fi 再试一次	[ERR] Installer download failed: make sure the Kindle is on Wi-Fi and try again	[ERR] インストーラのダウンロードに失敗しました：Kindle が Wi-Fi に接続されているか確認して、もう一度お試しください
+      网络不好时可以用电脑助手，或把官网的离线整包放进 documents 后在 KUAL → VeraDroid 里点「离线安装」	      On a poor network, use the PC helper, or copy the offline package from the website into documents and tap KUAL -> VeraDroid -> "Offline Install"	      ネットワークが不安定なら PC ツールを使うか、公式サイトのオフラインパッケージを documents に入れて KUAL → VeraDroid の「Offline Install」をタップしてください
+[ERR] 安装器下载不完整（语法检查没过）：请再试一次	[ERR] Installer download incomplete (syntax check failed): try again	[ERR] インストーラのダウンロードが不完全です（構文チェック失敗）：もう一度お試しください
+开始安装（日志：{0}）...	Installing (log: {0})...	インストール開始（ログ：{0}）...
+[ERR] 安装器退出码 {0}	[ERR] Installer exit code {0}	[ERR] インストーラの終了コード {0}
+      最后一条日志：{0}	      Last log line: {0}	      最後のログ：{0}
+      装了一半没关系：已有的书和设置都还在。可以再点一次，或点「上传诊断日志」把编号发给我们	      A half-done install is fine: your books and settings are still there. Tap again, or tap "Upload diagnostic log" and send us the ID	      途中で止まっても大丈夫です。本と設定は残っています。もう一度タップするか、「Upload diagnostic log」で番号をお知らせください
+# == 安装（cmd_install） ==
+机型: {0} | 架构家族: {1} | 内核: {2}	Model: {0} | Family: {1} | Kernel: {2}	機種: {0} | ファミリー: {1} | カーネル: {2}
+固件: {0}	Firmware: {0}	ファームウェア: {0}
+[提示] 老机型第一次安装要先看风险说明并确认：	[Note] First install on an older model needs you to read and accept the risk notice:	[注意] 旧機種の初回インストールは、先にリスク説明を読んで確認する必要があります：
+       请从官网「老机型安装」页下载 VeraDroid-Legacy.sh 放进 documents，在书库里点它（按提示点两次）	       Download VeraDroid-Legacy.sh from the "Install on older models" page on the website into documents, then tap it in the Library (tap twice as prompted)	       公式サイトの「旧機種へのインストール」ページから VeraDroid-Legacy.sh を documents に入れ、ライブラリでタップしてください（案内に従い 2 回）
+[OK] 检测到原生 /dev/binder	[OK] Native /dev/binder found	[OK] ネイティブの /dev/binder を検出
+[OK] 检测到内核模块目录 kmod/{0}	[OK] Kernel module directory kmod/{0} found	[OK] カーネルモジュールディレクトリ kmod/{0} を検出
+[提示] 未检测到 /dev/binder（安装器会自动下载匹配这台的 binder 模块）	[Note] No /dev/binder (the installer will download a matching binder module)	[注意] /dev/binder がありません（インストーラが対応する binder モジュールを自動でダウンロードします）
+可用空间 ({0}): {1} MB	Free space ({0}): {1} MB	空き容量 ({0}): {1} MB
+[ERR] 空间不足（需要至少 600 MB，当前 {0} MB）	[ERR] Not enough space (need at least 600 MB, have {0} MB)	[ERR] 容量不足（600 MB 以上必要、現在 {0} MB）
+      先用 USB 把不看的书挪到电脑，或在 KUAL → VeraDroid 里点「清理残留空间」，再来安装	      Move unread books to a computer over USB, or tap KUAL -> VeraDroid -> "Reclaim Space", then install	      USB で読まない本をパソコンに移すか、KUAL → VeraDroid の「Reclaim Space」をタップしてからインストールしてください
+[提示] 这台还装了 VeraDroid Mini（{0}），两个可以共存，但会多占一份空间	[Note] VeraDroid Mini is also installed ({0}). Both can coexist but use extra space	[注意] VeraDroid Mini もインストールされています（{0}）。共存できますが、その分容量を使います
+[OK] 已经装过：这次会保留书、账号和设置	[OK] Already installed: books, accounts and settings will be kept	[OK] インストール済み：本、アカウント、設定は保持されます
+[DRY-RUN] 将下载并执行 {0}（保留用户 data.img 与 settings.conf）	[DRY-RUN] Would download and run {0} (keeping data.img and settings.conf)	[DRY-RUN] {0} をダウンロードして実行する予定（data.img と settings.conf は保持）
+# == 完整重装 ==
+[INFO] 清理共存的 VeraDroid Mini 残留...	[INFO] Removing leftovers of the coexisting VeraDroid Mini...	[INFO] 共存している VeraDroid Mini の残りを削除しています...
+[提示] 这台 Kindle 也装了 Mini，这次没有动它（终端里加 --clean-mini 才会一并清理）	[Note] Mini is also installed and was left alone (add --clean-mini in a terminal to remove it too)	[注意] Mini もインストールされていますが、今回は触れていません（ターミナルで --clean-mini を付けると一緒に削除します）
+[DRY-RUN] 将清理 {0}、{1}、{2} 及旧程序目录后执行全新安装	[DRY-RUN] Would remove {0}, {1}, {2} and the old program directory, then install fresh	[DRY-RUN] {0}、{1}、{2} と旧プログラムディレクトリを削除し、新規インストールする予定
+[INFO] 清理旧系统镜像与状态...	[INFO] Removing the old system image and state...	[INFO] 古いシステムイメージと状態を削除しています...
+# == 检查更新 / 在线更新 ==
+架构家族: {0} | 本地版本: {1} | 通道: {2}	Family: {0} | Installed: {1} | Channel: {2}	ファミリー: {0} | 現在: {1} | チャネル: {2}
+[ERR] 无法获取在线版本清单 ({0})：请确认 Kindle 已连上 Wi-Fi，再试一次	[ERR] Can't get the online version list ({0}): make sure the Kindle is on Wi-Fi and try again	[ERR] オンラインのバージョン一覧 ({0}) を取得できません：Kindle が Wi-Fi に接続されているか確認して、もう一度お試しください
+在线版本: {0}	Online version: {0}	オンライン版: {0}
+[未安装] 这台还没装完整版：在 KUAL 里点「高级 → 安装 VeraDroid」	[Not installed] VeraDroid isn't installed yet: in KUAL tap "Advanced -> Install VeraDroid"	[未インストール] VeraDroid はまだインストールされていません：KUAL で「Advanced → Install VeraDroid」をタップしてください
+[OK] 当前已是最新版本 ({0})	[OK] Already up to date ({0})	[OK] 最新バージョンです ({0})
+[有新版本] {0} -> {1}：在 KUAL 里点「在线更新」即可升级（保留书和设置）	[Update available] {0} -> {1}: in KUAL tap "Update online" (books and settings are kept)	[新バージョンあり] {0} → {1}：KUAL で「Update online」をタップしてください（本と設定は保持）
+[OK] 本机版本 ({0}) 比在线的 ({1}) 还新，不需要更新	[OK] Installed version ({0}) is newer than online ({1}), no update needed	[OK] この端末のバージョン ({0}) はオンライン ({1}) より新しいので、更新は不要です
+--- 最近更新摘要 ---	--- Recent changes ---	--- 最近の更新 ---
+[ERR] 版本清单格式异常：过一会儿再试	[ERR] The version list looks broken: try again later	[ERR] バージョン一覧の形式が正しくありません：しばらくしてからお試しください
+本地版本: {0} -> 在线版本: {1}	Installed: {0} -> Online: {1}	現在: {0} → オンライン: {1}
+[已是最新] 不需要更新（要重装同一版本：终端里加 --force）	[Up to date] No update needed (to reinstall the same version, add --force in a terminal)	[最新] 更新は不要です（同じバージョンを再インストールするにはターミナルで --force）
+[DRY-RUN] 将下载并执行 {0}，保留书和设置升级到 {1}，装完不自动进入 Android	[DRY-RUN] Would download and run {0} to update to {1}, keeping books and settings, without opening Android after	[DRY-RUN] {0} をダウンロードして実行し、本と設定を保持したまま {1} に更新する予定（完了後に Android は開きません）
+[OK] 更新完成：{0}。点书库里的「VeraDroid 启动」进入新版本	[OK] Updated to {0}. Tap "VeraDroid 启动" (Launch) in the Library to open it	[OK] {0} に更新しました。ライブラリの「VeraDroid 启动」（起動）をタップすると新バージョンが開きます
+[WARN] 安装器结束了，但版本还是 {0}（期望 {1}）：请点「上传诊断日志」把编号发给我们	[WARN] The installer finished but the version is still {0} (expected {1}): tap "Upload diagnostic log" and send us the ID	[WARN] インストーラは終了しましたが、バージョンが {0} のままです（期待値 {1}）：「Upload diagnostic log」をタップして番号をお知らせください
+新版本有问题时：KUAL → VeraDroid → 「回到上一版（点两次）」	If the new version has problems: KUAL -> VeraDroid -> "Back to Previous Version (tap twice)"	新バージョンに問題があるとき：KUAL → VeraDroid → 「Back to Previous Version (tap twice)」
+# == 卸载 / 彻底卸载 ==
+[DRY-RUN] 将删除以下路径：	[DRY-RUN] Would delete these paths:	[DRY-RUN] 次のパスを削除する予定：
+[DRY-RUN] 卸载预演完成（未修改任何文件）	[DRY-RUN] Uninstall rehearsal done (no files changed)	[DRY-RUN] アンインストールのリハーサル完了（ファイルは変更していません）
+[ERR] 卸载没有做完（卸载器退出码 {0}，原因见 veradroid/logs/uninstall.log）：请重启 Kindle 后再点一次「卸载」	[ERR] Uninstall didn't finish (exit code {0}, see veradroid/logs/uninstall.log): restart the Kindle and tap "Uninstall" again	[ERR] アンインストールが完了しませんでした（終了コード {0}、原因は veradroid/logs/uninstall.log）：Kindle を再起動して「Uninstall」をもう一度タップしてください
+      还不行就点「上传诊断日志」把编号发给我们	      If it still fails, tap "Upload diagnostic log" and send us the ID	      それでもだめなら「Upload diagnostic log」をタップして番号をお知らせください
+[WARN] 系统已删除，但 {0} 留着：空间不够把书拷出来时书和账号就在里面，或者它还被占用	[WARN] System removed, but {0} remains: it holds books and accounts when there wasn't space to copy them out, or it's still in use	[WARN] システムは削除しましたが {0} が残っています：容量不足で本を取り出せなかった場合は本とアカウントが中にあるか、まだ使用中です
+       重新安装会接着用它；不要了就重启 Kindle 后点「彻底卸载」	       Reinstalling will reuse it; if you don't need it, restart the Kindle and tap "Uninstall everything"	       再インストール時はこれを使います。不要なら Kindle を再起動して「Uninstall everything」をタップしてください
+[WARN] 没有找到 {0}，按旧方式删除（Android 里的书不会保留）	[WARN] {0} not found, removing the old way (books in Android won't be kept)	[WARN] {0} が見つからないため旧方式で削除します（Android 内の本は保持されません）
+[WARN] {0} 没有删（里面可能有书和账号）；不要了请点「彻底卸载」	[WARN] {0} was not deleted (it may hold books and accounts); if you don't need it, tap "Uninstall everything"	[WARN] {0} は削除していません（本とアカウントが入っている可能性があります）。不要なら「Uninstall everything」をタップしてください
+[OK] VeraDroid 完整版已完全卸载，Kindle 原系统状态已恢复	[OK] VeraDroid is uninstalled and the Kindle is back to its original state	[OK] VeraDroid をアンインストールし、Kindle を元の状態に戻しました
+[DRY-RUN] 还会删除：{0} 整个目录、{1}	[DRY-RUN] Would also delete: the whole {0} directory, {1}	[DRY-RUN] さらに削除する予定：{0} ディレクトリ全体、{1}
+[WARN] {0} 还被占用着，现在删不能放出空间：请重启 Kindle 后再点一次「彻底卸载」	[WARN] {0} is still in use, so deleting it won't free space now: restart the Kindle and tap "Uninstall everything" again	[WARN] {0} はまだ使用中のため、今削除しても容量は空きません：Kindle を再起動して「Uninstall everything」をもう一度タップしてください
+[WARN] {0} 删不掉：请重启 Kindle 后再点一次「彻底卸载」	[WARN] Can't delete {0}: restart the Kindle and tap "Uninstall everything" again	[WARN] {0} を削除できません：Kindle を再起動して「Uninstall everything」をもう一度タップしてください
+[INFO] {0} 已删除，它还被占用着，空间要重启 Kindle 后才会放出来	[INFO] {0} deleted, but it's still in use; the space is freed after a Kindle restart	[INFO] {0} を削除しましたが使用中のため、容量は Kindle の再起動後に空きます
+[WARN] 目录 {0} 不像 VeraDroid 的目录，没有删	[WARN] {0} doesn't look like a VeraDroid directory, not deleted	[WARN] {0} は VeraDroid のディレクトリに見えないため削除していません
+[OK] 保留的书、账号、字体、屏保和日志也一起删掉了，下次安装就是全新的	[OK] Kept books, accounts, fonts, screensavers and logs are deleted too; the next install starts fresh	[OK] 保存していた本、アカウント、フォント、スクリーンセーバー、ログも削除しました。次回は新規インストールになります
+# == 诊断 / 上传 ==
+诊断完成！报告已写入: {0}	Diagnosis done. Report saved to: {0}	診断完了。レポートの保存先: {0}
+汇总: [绿 OK={0}] [黄 WARN={1}] [红 ERR={2}]	Summary: [OK={0}] [WARN={1}] [ERR={2}]	集計: [OK={0}] [WARN={1}] [ERR={2}]
+有红灯项：可以在 KUAL 里点「一键修复」，或点「上传诊断日志」把编号发给我们	Errors found: in KUAL tap "Quick fix", or tap "Upload diagnostic log" and send us the ID	エラー項目があります：KUAL で「Quick fix」をタップするか、「Upload diagnostic log」で番号をお知らせください
+[ERR] 打包诊断归档失败	[ERR] Failed to pack the diagnostic archive	[ERR] 診断アーカイブの作成に失敗しました
+已打包隐私安全归档 ({0} B，不含电子书/Wi-Fi密码/账号Cookie)	Packed privacy-safe archive ({0} B, no books, Wi-Fi passwords or account cookies)	個人情報を含まないアーカイブを作成しました ({0} B、本・Wi-Fi パスワード・アカウント Cookie なし)
+[DRY-RUN] 将上传 {0} ({1} B) 至 {2}	[DRY-RUN] Would upload {0} ({1} B) to {2}	[DRY-RUN] {0} ({1} B) を {2} にアップロードする予定
+[OK] 上传成功！诊断编号: {0}	[OK] Uploaded. Diagnostic ID: {0}	[OK] アップロード完了。診断番号: {0}
+请将此编号发给开发者用于精准排查。	Send this ID to the developers so they can look into it.	この番号を開発者に送ってください。調査に使います。
+[ERR] 上传失败: {0}	[ERR] Upload failed: {0}	[ERR] アップロード失敗: {0}
+      先确认 Wi-Fi 连着再点一次；还不行：用 USB 把 Kindle 根目录的 veradroid-diag-report.txt 发给我们	      Check Wi-Fi and tap again; if it still fails, copy veradroid-diag-report.txt from the Kindle root over USB and send it to us	      Wi-Fi を確認してもう一度タップしてください。だめなら USB で Kindle 直下の veradroid-diag-report.txt を送ってください
+# == 一键修复 ==
+[FIX] 修复目录权限: {0} -> {1}	[FIX] Fixed directory permissions: {0} -> {1}	[FIX] ディレクトリ権限を修復: {0} -> {1}
+[FIX] 清理残留安装临时目录: {0}	[FIX] Removed leftover install temp directory: {0}	[FIX] インストールの一時ディレクトリを削除: {0}
+[FIX] 清理临时缓存: {0}	[FIX] Cleared temp cache: {0}	[FIX] 一時キャッシュを削除: {0}
+[FIX] 清除卡住的 Wi-Fi 状态标记: {0}	[FIX] Cleared stuck Wi-Fi state flag: {0}	[FIX] 残っていた Wi-Fi 状態フラグを削除: {0}
+[OK] 已重置 preventScreenSaver=0	[OK] Reset preventScreenSaver=0	[OK] preventScreenSaver=0 にリセット
+[DRY-RUN] 确保只读共享字体目录 {0}	[DRY-RUN] Would ensure read-only shared font directory {0}	[DRY-RUN] 読み取り専用の共有フォントディレクトリ {0} を確認する予定
+[FIX] 已挂载共享 Kindle 字体 -> {0}	[FIX] Mounted shared Kindle fonts -> {0}	[FIX] Kindle フォントを共有マウント -> {0}
+[DRY-RUN] 将检查缺失 base.odex 的商店应用并调用 aot_fetch_pkg	[DRY-RUN] Would check store apps missing base.odex and run aot_fetch_pkg	[DRY-RUN] base.odex のないストアアプリを確認して aot_fetch_pkg を実行する予定
+[FIX] 已获取云端离线 AOT: {0}	[FIX] Fetched prebuilt AOT from the cloud: {0}	[FIX] クラウドからビルド済み AOT を取得: {0}
+[DRY-RUN] 将清理共存的 VeraDroid Mini	[DRY-RUN] Would remove the coexisting VeraDroid Mini	[DRY-RUN] 共存している VeraDroid Mini を削除する予定
+[FIX] 已清理共存的 VeraDroid Mini	[FIX] Removed the coexisting VeraDroid Mini	[FIX] 共存していた VeraDroid Mini を削除
+[DRY-RUN] 将安全扩容 {0} 至 {1} MB (e2fsck + resize2fs)	[DRY-RUN] Would safely grow {0} to {1} MB (e2fsck + resize2fs)	[DRY-RUN] {0} を {1} MB に安全に拡張する予定 (e2fsck + resize2fs)
+[FIX] data.img 已扩容至 {0} MB	[FIX] Grew data.img to {0} MB	[FIX] data.img を {0} MB に拡張
+[ERR] resize2fs 扩容失败	[ERR] resize2fs failed	[ERR] resize2fs による拡張に失敗
+[WARN] 系统缺少 e2fsck/resize2fs，跳过 data.img 扩容	[WARN] e2fsck/resize2fs missing, skipped growing data.img	[WARN] e2fsck/resize2fs がないため data.img の拡張をスキップ
+[OK] 一键修复与优化完成（处理项: {0}）	[OK] Quick fix done (items fixed: {0})	[OK] 修復と最適化が完了しました（処理数: {0}）
+# == 启动 / 停止 / 回到上一版 ==
+[未安装] 这台还没装完整版：在 KUAL 里点「高级 → 安装 VeraDroid」	[Not installed] VeraDroid isn't installed yet: in KUAL tap "Advanced -> Install VeraDroid"	[未インストール] VeraDroid はまだインストールされていません：KUAL で「Advanced → Install VeraDroid」をタップしてください
+[DRY-RUN] 将启动 {0}	[DRY-RUN] Would start {0}	[DRY-RUN] {0} を起動する予定
+正在启动 Android（冷启动约 20~60 秒，回到后台过的几秒就好）...	Starting Android (cold start 20-60 s, a few seconds if it was in the background)...	Android を起動しています（コールドスタートは約 20〜60 秒、バックグラウンドからなら数秒）...
+[OK] Android 没有在运行，不用停	[OK] Android isn't running, nothing to stop	[OK] Android は実行されていないため、停止不要です
+[DRY-RUN] 将运行 {0}	[DRY-RUN] Would run {0}	[DRY-RUN] {0} を実行する予定
+[ERR] Android 还在运行：过半分钟再点一次；还不行就重启 Kindle	[ERR] Android is still running: tap again in 30 s; if that fails, restart the Kindle	[ERR] Android がまだ実行中です：30 秒後にもう一度タップし、だめなら Kindle を再起動してください
+[OK] 已停止，长时间不用时这样最省电。要用时点书库里的「VeraDroid 启动」	[OK] Stopped. This saves the most power when idle. To use it, tap "VeraDroid 启动" (Launch) in the Library	[OK] 停止しました。長く使わないときは最も省電力です。使うときはライブラリの「VeraDroid 启动」（起動）をタップしてください
+没有可以回去的上一版：更新后只保留一天，KT5 / KT6 / PW5（系统盘是镜像的机型）不保留	No previous version to go back to: it's kept for one day after an update, and not at all on KT5 / KT6 / PW5 (image-based system disk)	戻れる前のバージョンがありません：更新後 1 日だけ保持され、KT5 / KT6 / PW5（イメージ方式のシステムディスク）では保持されません
+要装旧版本：在官网下载旧版离线整包，放进 documents 后用 KUAL → VeraDroid → 「离线安装」	For an older version: download its offline package from the website, put it in documents, then KUAL -> VeraDroid -> "Offline Install"	旧バージョンを入れるには：公式サイトから旧版のオフラインパッケージを documents に入れ、KUAL → VeraDroid → 「Offline Install」
+现在：{0}  →  上一版：{1}	Now: {0} -> Previous: {1}	現在：{0}  →  前のバージョン：{1}
+[ERR] 正在安装 / 更新：等它做完再来	[ERR] An install or update is running: wait for it to finish	[ERR] インストール / 更新の実行中です：終わるまでお待ちください
+[DRY-RUN] 将写 rollback.request={0} 并重启 Android	[DRY-RUN] Would write rollback.request={0} and restart Android	[DRY-RUN] rollback.request={0} を書き込み Android を再起動する予定
+正在换回 {0} 并重新启动 Android...	Switching back to {0} and restarting Android...	{0} に戻して Android を再起動しています...
+# == 状态（cmd_status） ==
+机型 Model：{0}	Model: {0}	機種: {0}
+版本 Version：{0}	Version: {0}	バージョン: {0}
+not installed / 未安装	not installed	未インストール
+固件 Firmware：{0}	Firmware: {0}	ファームウェア: {0}
+安卓 Android：{0}	Android: {0}	Android: {0}
+未运行 stopped	stopped	停止中
+运行中 running	running	実行中
+在后台（已冻结） frozen	in background (frozen)	バックグラウンド（凍結中）
+剩余空间 Free：{0} MB	Free space: {0} MB	空き容量: {0} MB
+更新通道 Channel：{0}；自动更新：{1}	Channel: {0}; Auto-update: {1}	チャネル: {0}、自動アップデート: {1}
+Mini：同时装了 Mini（also installed）	Mini: also installed	Mini: インストール済み
+Mini：未安装（no）	Mini: not installed	Mini: 未インストール
+下一步：KUAL → VeraDroid 完整版管理 → 高级 → 安装	Next: KUAL -> VeraDroid Manager -> Advanced -> Install VeraDroid	次へ：KUAL → VeraDroid Manager → Advanced → Install VeraDroid
+[提示] 空间不多了：更新可能装不下，先挪走一些书或点「清理残留空间」	[Note] Low on space: an update may not fit. Move some books off or tap "Reclaim Space"	[注意] 空き容量が少なく、更新が入らない可能性があります。本を移すか「Reclaim Space」をタップしてください
+要安装、更新、修复、上传日志或卸载：	To install, update, repair, upload logs or uninstall:	インストール・更新・修復・ログ送信・アンインストールは：
+打开 KUAL → VeraDroid 完整版管理，点对应的项	open KUAL -> VeraDroid Manager and tap the item	KUAL → VeraDroid Manager を開き、該当する項目をタップしてください
+# == 兜底：eips 路径带缩进的行（放最后） ==
+  {0}	  {0}	  {0}
+# END mgr_tab
+MGR_TAB_END
+}
 ui_draw() { # text px
-    _t=$1; case "$_t" in -*) _t=" $_t" ;; esac
+    _t=$(mgr_tr "$1"); case "$_t" in -*) _t=" $_t" ;; esac
     "$UI_FB" -q -t regular="$UI_FONT",px="$2",top="$UI_Y",left="$UI_M",right="$UI_M" "$_t" >/dev/null 2>&1 || true
 }
 ui_clear() {
@@ -126,7 +341,8 @@ ui_line() {
         ui_draw "$1" "$UI_PX"
         UI_Y=$((UI_Y + UI_LH))
     elif ui_screen && has_eips; then
-        _ascii=$(printf '%s' "$1" | tr -cd '\040-\176' | cut -c1-48)
+        _el=$1; [ "${MGR_LANG:-$(mgr_lang)}" = en ] && _el=$(mgr_tr "$1")   # eips 只能画 ASCII：英文界面先翻译
+        _ascii=$(printf '%s' "$_el" | tr -cd '\040-\176' | cut -c1-48)
         if [ -n "$_ascii" ]; then
             /usr/sbin/eips 1 "$EIPS_ROW" "$_ascii" >/dev/null 2>&1 || true
         fi
@@ -158,10 +374,12 @@ ui_finish() {
         # 长操作期间 Kindle 主页可能重画过，盖掉顶部标题：结束时补画一次
         [ -n "$UI_TITLE" ] && { UI_Y=$((UI_LH)); ui_draw "VeraDroid 完整版管理工具" $((UI_PX * 4 / 3)); UI_Y=$((UI_Y + UI_LH * 3 / 2)); ui_draw "$UI_TITLE" "$UI_PX"; }   # 和 ui_banner 画的一模一样
         UI_Y=$((UI_H - UI_LH * 3))
-        if [ "$_rc" = 0 ]; then ui_draw "【完成】按主页键返回 Kindle" "$UI_PX"
+        if [ "$VD_CONFIRM_PENDING" = 1 ]; then ui_draw "【等待确认】10 秒后、2 分钟内再点一次同一项" "$UI_PX"
+        elif [ "$_rc" = 0 ]; then ui_draw "【完成】按主页键返回 Kindle" "$UI_PX"
         else ui_draw "【出错】错误码 $_rc：请在 KUAL 里点「上传诊断日志」，把编号发给我们" "$UI_PX"; fi
     elif ui_screen && has_eips; then
-        if [ "$_rc" = 0 ]; then /usr/sbin/eips 1 36 "Done. Press Home to return." >/dev/null 2>&1 || true
+        if [ "$VD_CONFIRM_PENDING" = 1 ]; then /usr/sbin/eips 1 36 "Tap the same item again in 10 s - 2 min to confirm" >/dev/null 2>&1 || true
+        elif [ "$_rc" = 0 ]; then /usr/sbin/eips 1 36 "Done. Press Home to return." >/dev/null 2>&1 || true
         else /usr/sbin/eips 1 36 "Error $_rc: KUAL -> Upload Log, send us the ID" >/dev/null 2>&1 || true; fi
     fi
     return 0
@@ -191,6 +409,8 @@ curl_mirror_fetch() { # $1=rel_path (e.g. /bootstrap.json) $2=out_file
     if [ -n "$VD_MIRROR" ]; then
         curl_fetch "${VD_MIRROR%/}$_rel" "$_out" 2>/dev/null && return 0
     fi
+    # 镜像下了半截：别让主站用 -C - 接着续，拼出半个镜像版 + 半个主站版的文件
+    [ "$_out" = "-" ] || rm -f "$_out"
     curl_fetch "${VD_BASE%/}$_rel" "$_out"
 }
 
@@ -209,11 +429,14 @@ json_str() { # $1=json_text $2=key
 }
 
 # ---- Device / Kernel / Family detection ----
+# VD_KERNEL：只给电脑上的测试用（tests/manager-kindle-test.sh 模拟各机型的内核）
+kernel_rel() { [ -n "${VD_KERNEL:-}" ] && { printf '%s\n' "$VD_KERNEL"; return 0; }; uname -r 2>/dev/null || echo unknown; }
 detect_family() {
-    _kr=$(uname -r 2>/dev/null || echo unknown)
+    _kr=$(kernel_rel)
     case "$_kr" in
+        # 和 bootstrap.sh / auto-update.sh 同一套规则：3.x、4.1 走老机型，其余 4.x 走 k49，5.x 以后走 pw6
         3.*|4.1.*) echo "legacy" ;;
-        4.9.*)     echo "k49" ;;
+        4.*)       echo "k49" ;;
         5.*|6.*)   echo "pw6" ;;
         *)
             if [ -r "$VD_SYS/family" ]; then
@@ -259,7 +482,7 @@ detect_model() {
     esac
     _res=$(cat /sys/class/graphics/fb0/virtual_size 2>/dev/null || true)
     _bpp=$(cat /sys/class/graphics/fb0/bits_per_pixel 2>/dev/null || true)
-    case "$(uname -r 2>/dev/null)" in
+    case "$(kernel_rel)" in
         3.*)
             case "$(cut -c1-3 /proc/board_id 2>/dev/null || true)" in
                 027|02A|02E|02F) echo "pw2"; return 0 ;;
@@ -308,20 +531,54 @@ firmware_ver() {
     fi
 }
 
-bootstrap_json_path() {
-    case "$(detect_family)" in
-        legacy) echo "/bootstrap-legacy.json" ;;
-        k49)    echo "/bootstrap-k49.json" ;;
-        *)      echo "/bootstrap.json" ;;
-    esac
+# 版本清单和安装器的地址（12-17：以前用的 /bootstrap.json、/bootstrap-k49.json、/bootstrap-legacy.json、/bootstrap-k49.sh、
+# /bootstrap-legacy.sh 在主站和镜像上都是 404，“检查更新 / 在线更新”永远说连不上，k49 和老机型的“安装”也下载失败）。
+# 现在和 auto-update.sh / bootstrap.sh 用同一套：清单在 /static/bootstrap-<家族>[-beta].json，PW6 和 k49 共用 /bootstrap.sh，
+# 老机型用 /static/bootstrap-legacy.sh。
+update_channel() {
+    _uc=$(cat "$VD_DIR/channel" 2>/dev/null | tr -d '\r\n')
+    [ -n "$_uc" ] || _uc=$(sed -n 's/^UPDATE_CHANNEL=//p' "$VD_SYS/settings.conf" 2>/dev/null | tail -1 | tr -d '\r\n')
+    case "$_uc" in beta) echo beta ;; *) echo stable ;; esac
+}
+bootstrap_json_path() { # [家族或镜像类别]
+    _bj=${1:-$(detect_family)}
+    case "$_bj" in *[!a-z0-9]*|'') _bj=pw6 ;; esac
+    if [ "$(update_channel)" = beta ]; then echo "/static/bootstrap-$_bj-beta.json"; else echo "/static/bootstrap-$_bj.json"; fi
 }
 
 bootstrap_script_path() {
     case "$(detect_family)" in
-        legacy) echo "/bootstrap-legacy.sh" ;;
-        k49)    echo "/bootstrap-k49.sh" ;;
+        legacy) echo "/static/bootstrap-legacy.sh" ;;
         *)      echo "/bootstrap.sh" ;;
     esac
+}
+
+# 点分版本号比较（同 auto-update.sh）：$1 比 $2 新时返回 0（0.9.145 > 0.9.99，2.10.137 > 2.10.9）
+ver_gt() {
+    [ "$1" = "$2" ] && return 1
+    printf '%s\n%s\n' "$1" "$2" | awk -F. '
+        NR == 1 { n1 = split($0, a, ".") }
+        NR == 2 { n2 = split($0, b, ".")
+            n = (n1 > n2) ? n1 : n2
+            for (i = 1; i <= n; i++) { x = a[i] + 0; y = b[i] + 0; if (x > y) exit 0; if (x < y) exit 1 }
+            exit 1 }'
+}
+
+is_installed() {
+    [ -d "$VD_DIR/boot" ] && { [ -r "$VD_DIR/version" ] || [ -r "$VD_SYS/version" ]; }
+}
+
+# 在线清单：按镜像类别（$VD_DIR/image-class，安装器记的）和按家族的两份都看，版本新的那份为准（同 auto-update.sh）。
+# 输出清单原文；都拿不到时返回 1
+fetch_manifest() {
+    _fm_fam=$(curl_mirror_fetch "$(bootstrap_json_path)" "-" 2>/dev/null || true)
+    _fm_ic=$(tr -cd 'a-z0-9' < "$VD_DIR/image-class" 2>/dev/null || true)
+    _fm_cls=
+    [ -n "$_fm_ic" ] && [ "$_fm_ic" != "$(detect_family)" ] && _fm_cls=$(curl_mirror_fetch "$(bootstrap_json_path "$_fm_ic")" "-" 2>/dev/null || true)
+    _fm_v1=$(json_str "$_fm_fam" version); _fm_v2=$(json_str "$_fm_cls" version)
+    if [ -n "$_fm_v2" ] && { [ -z "$_fm_v1" ] || ver_gt "$_fm_v2" "$_fm_v1"; }; then printf '%s\n' "$_fm_cls"; return 0; fi
+    [ -n "$_fm_v1" ] || return 1
+    printf '%s\n' "$_fm_fam"
 }
 
 local_version() {
@@ -387,7 +644,8 @@ mini_purge() {
         grep -q " $VD_MINI_SYS " /proc/mounts 2>/dev/null && { ui_line "[ERR] Mini 系统盘还挂着，未删除（请先在 Mini 里返回 Kindle）"; return 1; }
         rm -rf "$VD_MINI_DIR" "$VD_MINI_SYS" "$VD_TOP/veradroid-mini-sys.img" 2>/dev/null || true
     fi
-    rm -rf "$VD_US/extensions/VeraDroidMini" 2>/dev/null || true
+    # Mini 的 KUAL 插件目录是 VeraDroid-Mini 和 veradroid-mini-manager（以前写成 VeraDroidMini，从来没删到）
+    rm -rf "$VD_US/extensions/VeraDroid-Mini" "$VD_US/extensions/veradroid-mini-manager" 2>/dev/null || true
 }
 
 restore_kindle_state() {
@@ -409,14 +667,100 @@ restore_kindle_state() {
     fi
 }
 
+# ---- 会删东西的操作要确认 ----
+# KUAL / 书库里没有键盘：和 KUAL → VeraDroid 的“卸载（点两次）”一样，第一次只说明，10 秒后、2 分钟内再点一次同一项才执行。
+# 以前 KUAL 里误点一下“彻底卸载”，书、账号、设置马上全删。终端里问 y/N；--yes 跳过。
+VD_CONFIRM_FILE="${VD_CONFIRM_FILE:-/tmp/vd-manager.confirm}"
+confirm_twice() { # 动作名 说明
+    [ "$VD_YES" = 1 ] && return 0
+    [ "$VD_DRY_RUN" = 1 ] && return 0
+    if [ -t 0 ]; then
+        printf '%s\n确定要执行吗？输入 y 确认 [y/N]: ' "$2"
+        IFS= read -r _cf_a || return 1
+        case "$_cf_a" in y|Y|yes|YES) return 0 ;; esac
+        ui_line "已取消，什么都没改"
+        return 1
+    fi
+    _cf_now=$(date +%s 2>/dev/null || echo 0)
+    _cf_act=; _cf_t=
+    read -r _cf_act _cf_t < "$VD_CONFIRM_FILE" 2>/dev/null || true
+    rm -f "$VD_CONFIRM_FILE" 2>/dev/null
+    case "$_cf_t" in ''|*[!0-9]*) _cf_t=0 ;; esac
+    if [ "$_cf_act" = "$1" ] && [ $((_cf_now - _cf_t)) -ge 10 ] && [ $((_cf_now - _cf_t)) -le 120 ]; then
+        return 0
+    fi
+    echo "$1 $_cf_now" > "$VD_CONFIRM_FILE" 2>/dev/null
+    ui_line "$2"
+    ui_line ""
+    ui_line "【需要确认】10 秒后、2 分钟内在 KUAL 里再点一次同一项才会执行"
+    ui_line "不想做：什么都不用点，2 分钟后自动作废"
+    VD_CONFIRM_PENDING=1
+    return 1
+}
+VD_CONFIRM_PENDING=0
+
+# 后台跑一个命令、和 KUAL 脱离（老固件的 busybox 可能没有 setsid）
+bg_detach() {
+    if command -v setsid >/dev/null 2>&1; then
+        ( cd / && setsid sh -c "$1" </dev/null >/dev/null 2>&1 & )
+    else
+        ( cd / && trap '' HUP && sh -c "$1" </dev/null >/dev/null 2>&1 & )
+    fi
+}
+
 # ---- Module 1: install (preserve data.img & settings) ----
+# 下载本机型的安装器并运行（安装器自己保留 data.img / 设置 / 书，自己选镜像、续传、校验 SHA256、失败回退）。
+# $1=update 时是“在线更新”：装完不弹出 Android（VD_NO_START=1，同后台自动更新），让用户留在 Kindle 里
+run_installer() {
+    _ri_mode=${1:-install}
+    _fam=$(detect_family)
+    _bs=$(bootstrap_script_path)
+    _tmp="/tmp/vd-bootstrap.$$.sh"
+    rm -f "$_tmp"
+    ui_line "正在下载安装器 ${_bs}（先试国内镜像）..."
+    if ! curl_mirror_fetch "$_bs?t=$(date +%s 2>/dev/null || echo 0)" "$_tmp" || [ ! -s "$_tmp" ]; then
+        rm -f "$_tmp"
+        ui_line "[ERR] 下载安装器失败：请确认 Kindle 已连上 Wi-Fi 再试一次"
+        ui_line "      网络不好时可以用电脑助手，或把官网的离线整包放进 documents 后在 KUAL → VeraDroid 里点「离线安装」"
+        return 1
+    fi
+    if ! sh -n "$_tmp" 2>/dev/null; then
+        rm -f "$_tmp"
+        ui_line "[ERR] 安装器下载不完整（语法检查没过）：请再试一次"
+        return 1
+    fi
+    # k49（PW5 / KT5 / KT6 / Scribe）和书库里的“实验机型”安装脚本一样带 VD_EXPERIMENTAL=1；老机型安装器自己认“已装过、升级”
+    _exp=0; [ "$_fam" = pw6 ] || _exp=1
+    _nost=0; [ "$_ri_mode" = update ] && _nost=1
+    ui_line "开始安装（日志：$VD_DIR/logs/install.log）..."
+    VD_EXPERIMENTAL=$_exp VD_NO_START=$_nost sh "$_tmp" < /dev/null
+    _rc=$?
+    rm -f "$_tmp"
+    if [ "$_rc" = 0 ]; then
+        return 0
+    fi
+    ui_line "[ERR] 安装器退出码 $_rc"
+    _why=$(tail -n 30 "$VD_DIR/logs/install.log" 2>/dev/null | grep -v -e '^[[:space:]]*$' -e '^EN: ' | tail -1 | cut -c1-120)
+    [ -n "$_why" ] && ui_line "      最后一条日志：$_why"
+    ui_line "      装了一半没关系：已有的书和设置都还在。可以再点一次，或点「上传诊断日志」把编号发给我们"
+    return "$_rc"
+}
+
 cmd_install() {
     ui_banner "1. 安装 VeraDroid 完整版（保留用户数据）"
     _fam=$(detect_family)
     _mod=$(detect_model)
-    _kr=$(uname -r 2>/dev/null || echo unknown)
+    _kr=$(kernel_rel)
     ui_line "机型: $_mod | 架构家族: $_fam | 内核: $_kr"
     ui_line "固件: $(firmware_ver)"
+
+    # 老机型（PW2 / PW3 / KV / PW4 / KT4 / Oasis）全新安装要在书库脚本 VeraDroid-Legacy.sh 里看过风险提示、再点一次确认；
+    # 这里不绕过那一步。已经装过的就是升级，安装器自己放行。
+    if [ "$_fam" = legacy ] && ! is_installed; then
+        ui_line "[提示] 老机型第一次安装要先看风险说明并确认："
+        ui_line "       请从官网「老机型安装」页下载 VeraDroid-Legacy.sh 放进 documents，在书库里点它（按提示点两次）"
+        return 1
+    fi
 
     # Check binder
     if [ -e /dev/binder ] || [ -e /dev/vndbinder ]; then
@@ -424,52 +768,40 @@ cmd_install() {
     elif [ -d "$VD_DIR/kmod/$_kr" ]; then
         ui_line "[OK] 检测到内核模块目录 kmod/$_kr"
     else
-        ui_line "[WARN] 未检测到 /dev/binder（安装器将自动拉取匹配 binder.ko）"
+        ui_line "[提示] 未检测到 /dev/binder（安装器会自动下载匹配这台的 binder 模块）"
     fi
 
-    # Check free space (need >= 600 MB)
-    _avail_kb=$(df -k "$VD_TOP" 2>/dev/null | awk 'NR==2{print $4}')
-    _avail_mb=$(( ${_avail_kb:-0} / 1024 ))
+    # Check free space (need >= 600 MB)。-P：busybox df 设备名长时会折行，第二行就不是数字了
+    _avail_kb=$(df -kP "$VD_TOP" 2>/dev/null | awk 'NR==2{print $4}')
+    case "$_avail_kb" in ''|*[!0-9]*) _avail_kb=0 ;; esac
+    _avail_mb=$(( _avail_kb / 1024 ))
     ui_line "可用空间 ($VD_TOP): ${_avail_mb} MB"
     if [ "$_avail_mb" -gt 0 ] && [ "$_avail_mb" -lt 600 ]; then
         ui_line "[ERR] 空间不足（需要至少 600 MB，当前 ${_avail_mb} MB）"
+        ui_line "      先用 USB 把不看的书挪到电脑，或在 KUAL → VeraDroid 里点「清理残留空间」，再来安装"
         return 1
     fi
 
     # Coexistence warning
     if mini_coexists; then
-        ui_line "[WARN] 检测到 VeraDroid Mini 共存（${VD_MINI_DIR}）"
-        ui_line "       建议同时仅保留一个版本以避免双份镜像占满存储。"
+        ui_line "[提示] 这台还装了 VeraDroid Mini（${VD_MINI_DIR}），两个可以共存，但会多占一份空间"
     fi
 
-    if [ -f "$VD_SYS/settings.conf" ]; then
-        ui_line "[OK] 检测到已有配置，安装过程将保留 data.img 与 settings.conf"
+    if [ -f "$VD_SYS/settings.conf" ] || [ -f "$VD_DIR/version" ]; then
+        ui_line "[OK] 已经装过：这次会保留书、账号和设置"
     fi
 
-    _bs=$(bootstrap_script_path)
     if [ "$VD_DRY_RUN" = 1 ]; then
-        ui_line "[DRY-RUN] 将拉取并执行 ${_bs}（保留用户 data.img 与 settings.conf）"
+        ui_line "[DRY-RUN] 将下载并执行 $(bootstrap_script_path)（保留用户 data.img 与 settings.conf）"
         return 0
     fi
-
-    _tmp="/tmp/vd-bootstrap.$$.sh"
-    ui_line "正在下载安装脚本 ${_bs}（优先国内镜像）..."
-    if ! curl_mirror_fetch "$_bs" "$_tmp"; then
-        rm -f "$_tmp"
-        ui_line "[ERR] 下载 $_bs 失败，请检查 Wi-Fi 或网络配置"
-        return 1
-    fi
-    sh -n "$_tmp" || { rm -f "$_tmp"; ui_line "[ERR] 安装脚本语法校验失败"; return 1; }
-    ui_line "开始执行安装..."
-    sh "$_tmp"
-    _rc=$?
-    rm -f "$_tmp"
-    return "$_rc"
+    run_installer install
 }
 
 # ---- Module 2: clean-install ----
 cmd_clean_install() {
     ui_banner "2. 完整重装 VeraDroid（清空旧镜像）"
+    confirm_twice clean-install "完整重装会删掉 Android 系统盘里的应用和数据（Kindle 的书不动），再重新下载安装" || return 0
     stop_container_if_running
     release_nested_loops
 
@@ -501,25 +833,24 @@ cmd_check_update() {
     ui_banner "3. 检查在线更新（只读）"
     _fam=$(detect_family)
     _loc=$(local_version)
-    _jpath=$(bootstrap_json_path)
-    ui_line "架构家族: $_fam | 本地版本: $_loc"
+    ui_line "架构家族: $_fam | 本地版本: $_loc | 通道: $(update_channel)"
 
-    _json=$(curl_mirror_fetch "$_jpath" "-" 2>/dev/null || true)
+    _json=$(fetch_manifest || true)
     if [ -z "$_json" ]; then
-        ui_line "[ERR] 无法获取在线版本清单 ($_jpath)：请确认 Kindle 已连上 Wi-Fi，再试一次"
+        ui_line "[ERR] 无法获取在线版本清单 ($(bootstrap_json_path))：请确认 Kindle 已连上 Wi-Fi，再试一次"
         return 1
     fi
     _ver=$(json_str "$_json" "version")
-    _sha=$(json_str "$_json" "sha256")
-    _url=$(json_str "$_json" "url")
     ui_line "在线版本: ${_ver:-unknown}"
-    ui_line "SHA256  : $(printf '%s' "${_sha:-unknown}" | cut -c1-16)..."
-    ui_line "下载地址: ${_url:-unknown}"
 
-    if [ "$_loc" = "$_ver" ]; then
+    if ! is_installed; then
+        ui_line "[未安装] 这台还没装完整版：在 KUAL 里点「高级 → 安装 VeraDroid」"
+    elif [ "$_loc" = "$_ver" ]; then
         ui_line "[OK] 当前已是最新版本 ($_loc)"
+    elif ver_gt "$_ver" "$_loc"; then
+        ui_line "[有新版本] ${_loc} -> ${_ver}：在 KUAL 里点「在线更新」即可升级（保留书和设置）"
     else
-        ui_line "[有新版本] ${_loc} -> ${_ver}：在 KUAL 里点「在线更新」即可升级"
+        ui_line "[OK] 本机版本 ($_loc) 比在线的 ($_ver) 还新，不需要更新"
     fi
 
     _cl=$(curl_mirror_fetch "/static/changelog.json" "-" 2>/dev/null || true)
@@ -533,113 +864,66 @@ cmd_check_update() {
     return 0
 }
 
-# ---- Module 4: update (online OTA, preserve settings) ----
+# ---- Module 4: update (online, preserve settings) ----
+# 以前自己下整包、再调 boot/lib/auto-update.sh apply：auto-update.sh 是后台常驻循环（开头 sleep 120，不认 apply 参数），
+# 调了就永远不返回；它失败时退回的“直接解包”只换 boot/bin/models、不换系统镜像，却把版本号写成新版，之后再也不会更新。
+# 现在和后台自动更新一样：下载本机型的安装器跑一遍（保留数据、自己选镜像续传校验、失败自动回退到旧版）。
 cmd_update() {
     ui_banner "4. 在线更新 VeraDroid（保留设置）"
-    _fam=$(detect_family)
     _loc=$(local_version)
-    _jpath=$(bootstrap_json_path)
-    _json=$(curl_mirror_fetch "$_jpath" "-" 2>/dev/null || true)
+    if ! is_installed; then
+        ui_line "[未安装] 这台还没装完整版：在 KUAL 里点「高级 → 安装 VeraDroid」"
+        return 1
+    fi
+    _json=$(fetch_manifest || true)
     if [ -z "$_json" ]; then
-        ui_line "[ERR] 无法获取在线版本清单 ($_jpath)：请确认 Kindle 已连上 Wi-Fi，再试一次"
+        ui_line "[ERR] 无法获取在线版本清单 ($(bootstrap_json_path))：请确认 Kindle 已连上 Wi-Fi，再试一次"
         return 1
     fi
     _ver=$(json_str "$_json" "version")
-    _sha=$(json_str "$_json" "sha256")
-    _url=$(json_str "$_json" "url")
-    if [ -z "$_ver" ] || [ -z "$_url" ]; then
-        ui_line "[ERR] 版本清单格式异常"
+    if [ -z "$_ver" ]; then
+        ui_line "[ERR] 版本清单格式异常：过一会儿再试"
         return 1
     fi
     ui_line "本地版本: $_loc -> 在线版本: $_ver"
-    if [ "$_loc" = "$_ver" ] && [ "$VD_FORCE" != 1 ]; then
-        ui_line "[已是最新] 不需要更新"
+    if ! ver_gt "$_ver" "$_loc" && [ "$VD_FORCE" != 1 ]; then
+        ui_line "[已是最新] 不需要更新（要重装同一版本：终端里加 --force）"
         return 0
     fi
 
     if [ "$VD_DRY_RUN" = 1 ]; then
-        ui_line "[DRY-RUN] 将通过国内镜像优先下载 ${_url}，校验 SHA256=${_sha} 并保留设置升级"
+        ui_line "[DRY-RUN] 将下载并执行 $(bootstrap_script_path)，保留书和设置升级到 $_ver，装完不自动进入 Android"
         return 0
     fi
 
-    # Backup user settings before updating
+    # 设置多留一份（安装器本身也保留；这份是万一的兜底）
     _bak="$VD_DIR/backup"
-    mkdir -p "$_bak" "$VD_DIR/state" 2>/dev/null || true
+    mkdir -p "$_bak" 2>/dev/null || true
     for _sf in settings.conf settings.app network.conf; do
         [ -f "$VD_SYS/$_sf" ] && cp -f "$VD_SYS/$_sf" "$_bak/${_sf}.pre-ota" 2>/dev/null || true
     done
 
-    # Download bundle (mirror-first) and verify SHA256
-    _rel="/${_url#*://*/}"
-    _pkg="$VD_DIR/state/ota-${_ver}.tar.gz"
-    ui_line "正在下载更新包 ($_ver)..."
-    if ! curl_mirror_fetch "$_rel" "$_pkg"; then
-        ui_line "[ERR] 更新包下载失败"
-        return 1
-    fi
-    if [ -n "$_sha" ]; then
-        _got=$(sha256_file "$_pkg")
-        if [ "$_got" != "$_sha" ]; then
-            rm -f "$_pkg"
-            ui_line "[ERR] SHA256 校验失败! 期望=$_sha 实际=$_got"
-            return 1
-        fi
-        ui_line "[OK] SHA256 校验通过 ($(printf '%s' "$_got" | cut -c1-12)...)"
-    fi
-
-    stop_container_if_running
-    release_nested_loops
-    _applied=0
-    if [ -x "$VD_DIR/boot/lib/auto-update.sh" ]; then
-        ui_line "[INFO] 使用内置安全更新器应用已校验的本地更新包..."
-        if VD_LOCAL_PKG="$_pkg" sh "$VD_DIR/boot/lib/auto-update.sh" apply "$_pkg"; then
-            _applied=1
-        else
-            ui_line "[WARN] 内置更新器失败，直接解包应用已校验的本地更新包（无需重复下载）..."
-        fi
-    fi
-    if [ "$_applied" != 1 ]; then
-        _ustg="$VD_DIR/state/ota-stage.$$"
-        rm -rf "$_ustg" 2>/dev/null || true
-        mkdir -p "$_ustg" "$VD_DIR" 2>/dev/null || true
-        if tar -xzf "$_pkg" -C "$_ustg" 2>/dev/null; then
-            _src="$_ustg"
-            [ -d "$_ustg/veradroid" ] && _src="$_ustg/veradroid"
-            for _sub in boot bin models; do
-                if [ -d "$_src/$_sub" ]; then
-                    rm -rf "$VD_DIR/${_sub}.old" 2>/dev/null || true
-                    [ -d "$VD_DIR/$_sub" ] && mv "$VD_DIR/$_sub" "$VD_DIR/${_sub}.old" 2>/dev/null || true
-                    if cp -r "$_src/$_sub" "$VD_DIR/$_sub" 2>/dev/null; then
-                        rm -rf "$VD_DIR/${_sub}.old" 2>/dev/null || true
-                    else
-                        rm -rf "$VD_DIR/$_sub" 2>/dev/null || true
-                        [ -d "$VD_DIR/${_sub}.old" ] && mv "$VD_DIR/${_sub}.old" "$VD_DIR/$_sub" 2>/dev/null || true
-                    fi
-                fi
-            done
-            chmod 755 "$VD_DIR/boot/"*.sh "$VD_DIR/bin/"* 2>/dev/null || true
-            [ -n "$_ver" ] && printf '%s\n' "$_ver" > "$VD_DIR/version" 2>/dev/null || true
-            rm -rf "$_ustg" 2>/dev/null || true
-            _applied=1
-        else
-            rm -rf "$_ustg" 2>/dev/null || true
-            ui_line "[ERR] 解包本地更新包失败，回退至 bootstrap 覆盖安装..."
-            VD_LOCAL_PKG="$_pkg" cmd_install
-        fi
-    fi
+    run_installer update || return $?
     # Restore settings if overwritten
     for _sf in settings.conf settings.app network.conf; do
-        if [ -f "$_bak/${_sf}.pre-ota" ] && [ ! -f "$VD_SYS/$_sf" ]; then
+        if [ -f "$_bak/${_sf}.pre-ota" ] && [ -d "$VD_SYS" ] && [ ! -f "$VD_SYS/$_sf" ]; then
             cp -f "$_bak/${_sf}.pre-ota" "$VD_SYS/$_sf" 2>/dev/null || true
         fi
     done
-    rm -f "$_pkg" 2>/dev/null || true
-    ui_line "[OK] 更新完成：$_ver"
+    _now=$(local_version)
+    if [ "$_now" = "$_ver" ]; then
+        ui_line "[OK] 更新完成：$_ver。点书库里的「VeraDroid 启动」进入新版本"
+    else
+        ui_line "[WARN] 安装器结束了，但版本还是 $_now（期望 $_ver）：请点「上传诊断日志」把编号发给我们"
+        return 1
+    fi
+    ui_line "新版本有问题时：KUAL → VeraDroid → 「回到上一版（点两次）」"
 }
 
 # ---- Module 5: uninstall ----
 cmd_uninstall() {
     ui_banner "5. 卸载 VeraDroid 完整版"
+    [ "${VD_CONFIRMED:-0}" = 1 ] || confirm_twice uninstall "卸载完整版：Android 里的书和账号会留在 veradroid/backup，Kindle 的书不动" || return 0
     stop_container_if_running
     release_nested_loops
     restore_kindle_state
@@ -660,13 +944,37 @@ cmd_uninstall() {
     # 用 VeraDroid 自己的卸载器：它先把 Android 里的书 / 微信读书下载 / 账号（data/media）留到 backup/media-keep，再删系统盘。
     # 以前这里直接 rm -rf 系统盘和 $VD_DIR：书和上次留下的 media-keep 一起没了（2026-12-07 审计）。它会删掉 $VD，所以先拷到 /tmp 再跑（同 cmd.sh）。
     if [ -f "$VD_DIR/boot/uninstall.sh" ]; then
-        cp -f "$VD_DIR/boot/uninstall.sh" /tmp/vd-uninstall.$$.sh && sh /tmp/vd-uninstall.$$.sh >/dev/null 2>&1
+        _un_rc=0
+        cp -f "$VD_DIR/boot/uninstall.sh" /tmp/vd-uninstall.$$.sh && sh /tmp/vd-uninstall.$$.sh >/dev/null 2>&1 || _un_rc=$?
         rm -f /tmp/vd-uninstall.$$.sh
+        # 以卸载器的退出码为准：非 0 = 它自己停下了（“什么都没删”）；0 而程序目录还在 = 没删干净
+        if [ "$_un_rc" != 0 ] || [ -d "$VD_DIR/boot" ]; then
+            ui_line "[ERR] 卸载没有做完（卸载器退出码 $_un_rc，原因见 veradroid/logs/uninstall.log）：请重启 Kindle 后再点一次「卸载」"
+            ui_line "      还不行就点「上传诊断日志」把编号发给我们"
+            return 1
+        fi
+        # 退出码 0 而系统盘镜像还在是卸载器故意留的：空间不够把书拷出来（书和账号就在镜像里），或者镜像还被占着。
+        # 以前这里报“没做完、再点一次”，第二次 boot/ 已经没了，走下面的旧方式把镜像连书一起删掉（2026-12-17 审查）
+        if [ -f "$VD_SYS_IMG" ] && [ "${VD_UNINSTALL_ALL:-0}" != 1 ]; then
+            ui_line "[WARN] 系统已删除，但 ${VD_SYS_IMG##*/} 留着：空间不够把书拷出来时书和账号就在里面，或者它还被占用"
+            ui_line "       重新安装会接着用它；不要了就重启 Kindle 后点「彻底卸载」"
+        fi
     else
         ui_line "[WARN] 没有找到 $VD_DIR/boot/uninstall.sh，按旧方式删除（Android 里的书不会保留）"
-        rm -f "$VD_SYS_IMG" "$VD_SWAP_FILE" 2>/dev/null || true
+        # 镜像里可能有上次卸载因为空间不够留下的书：普通卸载不删它，彻底卸载才删
+        if [ -f "$VD_SYS_IMG" ] && [ "${VD_UNINSTALL_ALL:-0}" != 1 ]; then
+            ui_line "[WARN] ${VD_SYS_IMG##*/} 没有删（里面可能有书和账号）；不要了请点「彻底卸载」"
+        else
+            rm -f "$VD_SYS_IMG" 2>/dev/null || true
+        fi
+        rm -f "$VD_SWAP_FILE" 2>/dev/null || true
         rm -rf "$VD_SYS" "$VD_WORK" 2>/dev/null || true
-        find "$VD_DIR" -mindepth 1 -maxdepth 1 ! -name backup -exec rm -rf {} + 2>/dev/null || true   # backup/media-keep 是上次卸载留下的书
+        # backup/media-keep 是上次卸载留下的书。不用 find -exec … +：老固件的 busybox find 不支持
+        for _x in "$VD_DIR"/* "$VD_DIR"/.[!.]*; do
+            [ -e "$_x" ] || continue
+            case "${_x##*/}" in backup) continue ;; esac
+            rm -rf "$_x" 2>/dev/null || true
+        done
     fi
     rm -rf "$VD_US/extensions/VeraDroid" 2>/dev/null || true
     # 只删完整版自己的入口：VeraDroid-Mini*.sh 是 Mini 的，VeraDroid-WeRead.sh 指向 Mini 时也是 Mini 的
@@ -677,6 +985,27 @@ cmd_uninstall() {
         rm -f "$_e"; rm -rf "${_e%.sh}.sdr" "$_e.sdr" 2>/dev/null
     done
     ui_line "[OK] VeraDroid 完整版已完全卸载，Kindle 原系统状态已恢复"
+}
+
+# 彻底卸载（#372）：先照常卸载，再把普通卸载特意留下的东西也删掉——backup（书 / 微信读书下载 / 账号的副本、字体、屏保、安装前备份）、
+# logs、state，以及老版本放在根目录的 veradroid-media-keep。之后重新安装就是全新的。
+cmd_uninstall_all() {
+    confirm_twice uninstall-all "彻底卸载：连同保留的书、微信读书下载、账号、字体、屏保和日志一起删掉，删了找不回来（Kindle 自己的书不动）" || return 0
+    VD_CONFIRMED=1 VD_UNINSTALL_ALL=1 cmd_uninstall || return $?
+    [ "$VD_DRY_RUN" = 1 ] && { ui_line "[DRY-RUN] 还会删除：$VD_DIR 整个目录、$VD_TOP/veradroid-media-keep、${VD_SYS_IMG##*/}"; return 0; }
+    # 普通卸载因为空间不够 / 被占用留下的系统盘镜像（书在里面）：彻底卸载连它一起删；还被 loop 占着的，空间要重启后才放出来
+    if [ -f "$VD_SYS_IMG" ]; then
+        # 还被 loop 占着就先不删：删了空间也要重启才放出来（2026-12-17 审查）
+        if cat ${VD_SYSBLOCK:-/sys/block}/loop*/loop/backing_file 2>/dev/null | grep -qF "${VD_SYS_IMG##*/}"; then
+            ui_line "[WARN] ${VD_SYS_IMG##*/} 还被占用着，现在删不能放出空间：请重启 Kindle 后再点一次「彻底卸载」"
+            return 1
+        fi
+        rm -f "$VD_SYS_IMG" 2>/dev/null || true
+        [ -f "$VD_SYS_IMG" ] && ui_line "[WARN] ${VD_SYS_IMG##*/} 删不掉：请重启 Kindle 后再点一次「彻底卸载」"
+    fi
+    case "$VD_DIR" in */veradroid) ;; *) ui_line "[WARN] 目录 $VD_DIR 不像 VeraDroid 的目录，没有删"; return 1 ;; esac
+    rm -rf "$VD_DIR" "$VD_TOP/veradroid-media-keep" 2>/dev/null || true
+    ui_line "[OK] 保留的书、账号、字体、屏保和日志也一起删掉了，下次安装就是全新的"
 }
 
 # ---- Module 6: diagnose (ULTRA-DETAILED) ----
@@ -702,7 +1031,7 @@ cmd_diagnose() {
     _fam=$(detect_family)
     _ser=$(masked_serial)
     _fw=$(firmware_ver)
-    _ur=$(uname -r 2>/dev/null || echo unknown)
+    _ur=$(kernel_rel)
     _uv=$(uname -v 2>/dev/null || echo unknown)
     _cpus=$(grep -c '^processor' /proc/cpuinfo 2>/dev/null || echo 1)
     _mem_tot=$(awk '/^MemTotal:/{printf "%d MB", $2/1024}' /proc/meminfo 2>/dev/null || echo unknown)
@@ -734,7 +1063,7 @@ cmd_diagnose() {
     # 3. Storage, mounts, inodes, loops, images
     diag_log ""
     diag_log "[3. 存储空间、Inode、挂载与 Loop 设备]"
-    _avail_mb=$(df -k "$VD_TOP" 2>/dev/null | awk 'NR==2{printf "%d", $4/1024}' || echo 0)
+    _avail_mb=$(df -kP "$VD_TOP" 2>/dev/null | awk 'NR==2{printf "%d", $4/1024}' || echo 0)
     if [ "${_avail_mb:-0}" -ge 500 ]; then
         diag_ok "$VD_TOP 可用空间 ${_avail_mb} MB"
     else
@@ -771,7 +1100,7 @@ cmd_diagnose() {
     diag_log "  DNS       : $(awk '/^nameserver/{print $2}' /etc/resolv.conf 2>/dev/null | tr '\n' ' ' || echo unknown)"
     if command -v curl >/dev/null 2>&1 && [ "$VD_DRY_RUN" != 1 ]; then
         for _ep in "$VD_MIRROR" "$VD_BASE"; do
-            _lat=$(curl $CURL_OPTS -k -s -o /dev/null --connect-timeout 5 --max-time 8 -w '%{http_code} %{time_total}s' "${_ep%/}/bootstrap.json" 2>/dev/null || echo "FAIL")
+            _lat=$(curl $CURL_OPTS -k -s -o /dev/null --connect-timeout 5 --max-time 8 -w '%{http_code} %{time_total}s' "${_ep%/}$(bootstrap_json_path)" 2>/dev/null || echo "FAIL")
             diag_log "  探测 $_ep -> $_lat"
         done
     fi
@@ -964,6 +1293,7 @@ cmd_upload_log() {
         return 0
     else
         ui_line "[ERR] 上传失败: $(printf '%s' "$_r" | tr '\n' ' ' | cut -c1-100)"
+        ui_line "      先确认 Wi-Fi 连着再点一次；还不行：用 USB 把 Kindle 根目录的 veradroid-diag-report.txt 发给我们"
         return 1
     fi
 }
@@ -1110,17 +1440,91 @@ cmd_optimize() {
     ui_line "[OK] 一键修复与优化完成（处理项: ${_fixed}）"
 }
 
+# ---- 启动 / 停止 / 回到上一版 ----
+android_running() {
+    _ar_p=$(cat "$VD_WORK/pid" 2>/dev/null | tr -cd '0-9')
+    [ -n "$_ar_p" ] && [ -d "/proc/$_ar_p" ]
+}
+cmd_start() {
+    ui_banner "启动 VeraDroid"
+    if [ ! -f "$VD_DIR/boot/veradroid.sh" ]; then
+        ui_line "[未安装] 这台还没装完整版：在 KUAL 里点「高级 → 安装 VeraDroid」"
+        return 1
+    fi
+    [ "$VD_DRY_RUN" = 1 ] && { ui_line "[DRY-RUN] 将启动 $VD_DIR/boot/veradroid.sh"; return 0; }
+    ui_line "正在启动 Android（冷启动约 20~60 秒，回到后台过的几秒就好）..."
+    bg_detach "sh $VD_DIR/boot/veradroid.sh"
+    return 0
+}
+cmd_stop() {
+    ui_banner "停止 VeraDroid（回到 Kindle）"
+    if ! android_running; then
+        ui_line "[OK] Android 没有在运行，不用停"
+        return 0
+    fi
+    [ "$VD_DRY_RUN" = 1 ] && { ui_line "[DRY-RUN] 将运行 $VD_DIR/boot/stop.sh"; return 0; }
+    sh "$VD_DIR/boot/stop.sh" >/dev/null 2>&1 || true
+    if android_running; then
+        ui_line "[ERR] Android 还在运行：过半分钟再点一次；还不行就重启 Kindle"
+        return 1
+    fi
+    ui_line "[OK] 已停止，长时间不用时这样最省电。要用时点书库里的「VeraDroid 启动」"
+}
+# 回到上一版（同 KUAL → VeraDroid → “回到上一版”）：更新后安装器把旧版留在 $VD_SYS/host.bak.* / rootfs.bak.*（一天），
+# 写下 state/rollback.request，启动脚本看到就先换回去。书和应用数据不动。
+cmd_rollback() {
+    ui_banner "回到上一版"
+    _rb_st=
+    for _h in $(ls -dt "$VD_SYS"/host.bak.* 2>/dev/null); do
+        _s=${_h##*/host.bak.}
+        case "$_s" in ''|*[!0-9A-Za-z._-]*) continue ;; esac
+        [ -d "$VD_SYS/rootfs.bak.$_s" ] && [ -s "$_h/version" ] && { _rb_st=$_s; break; }
+    done
+    _cur=$(local_version)
+    if [ -z "$_rb_st" ]; then
+        ui_line "没有可以回去的上一版：更新后只保留一天，KT5 / KT6 / PW5（系统盘是镜像的机型）不保留"
+        ui_line "要装旧版本：在官网下载旧版离线整包，放进 documents 后用 KUAL → VeraDroid → 「离线安装」"
+        return 0
+    fi
+    _old=$(tr -cd 'A-Za-z0-9._-' < "$VD_SYS/host.bak.$_rb_st/version" 2>/dev/null)
+    ui_line "现在：$_cur  →  上一版：$_old"
+    confirm_twice rollback "回到 $_old：书和应用数据不动，之后自动更新只提醒、不自动装" || return 0
+    for _l in "$VD_DIR/state/install.lock"; do
+        _p=$(cat "$_l/pid" "$_l" 2>/dev/null | tr -cd '0-9' | cut -c1-8)
+        if [ -n "$_p" ] && kill -0 "$_p" 2>/dev/null; then
+            ui_line "[ERR] 正在安装 / 更新：等它做完再来"
+            return 1
+        fi
+    done
+    [ "$VD_DRY_RUN" = 1 ] && { ui_line "[DRY-RUN] 将写 rollback.request=$_rb_st 并重启 Android"; return 0; }
+    mkdir -p "$VD_DIR/state" 2>/dev/null
+    echo "$_rb_st" > "$VD_DIR/state/rollback.request" && sync
+    echo "[$(date '+%F %T' 2>/dev/null)] manager rollback: $_cur -> $_old ($_rb_st)" >> "$VD_DIR/logs/start.log" 2>/dev/null
+    ui_line "正在换回 $_old 并重新启动 Android..."
+    bg_detach "sh $VD_DIR/boot/stop.sh; sh $VD_DIR/boot/veradroid.sh"
+    return 0
+}
+
 cmd_status() {
     ui_banner "当前状态 / Status"
     ui_line "机型 Model：$(detect_model) / $(detect_family)"
     ui_line "版本 Version：$(local_version)"
     ui_line "固件 Firmware：$(firmware_ver)"
     _run="未运行 stopped"
-    if [ -r "$VD_WORK/pid" ] && [ -d "/proc/$(cat "$VD_WORK/pid" 2>/dev/null || echo 0)" ]; then
+    if android_running; then
         _run="运行中 running"
+        [ -f "$VD_WORK/frozen" ] && _run="在后台（已冻结） frozen"
     fi
     ui_line "安卓 Android：$_run"
+    _fr=$(df -kP "$VD_TOP" 2>/dev/null | awk 'NR==2{printf "%d", $4/1024}')
+    ui_line "剩余空间 Free：${_fr:-?} MB"
+    ui_line "更新通道 Channel：$(update_channel)；自动更新：$(cat "$VD_DIR/autoupdate" 2>/dev/null | tr -cd 'a-z0-9' || true)"
     if mini_coexists; then ui_line "Mini：同时装了 Mini（also installed）"; else ui_line "Mini：未安装（no）"; fi
+    if ! is_installed; then
+        ui_line "下一步：KUAL → VeraDroid 完整版管理 → 高级 → 安装"
+    elif [ "${_fr:-1000}" -lt 300 ] 2>/dev/null; then
+        ui_line "[提示] 空间不多了：更新可能装不下，先挪走一些书或点「清理残留空间」"
+    fi
 }
 
 show_help() {
@@ -1132,11 +1536,15 @@ Tapping this script in the Library only shows the status.
 
 Usage: sh veradroid-manager.sh [options] <command>
   --status          show install / run status          查看状态
+  --start           start Android                      启动
+  --stop            stop Android, back to Kindle       停止（回到 Kindle，最省电）
+  --rollback        go back to the previous version    回到上一版（更新后一天内）
   --install         install, keep data.img + settings  安装（保留数据）
   --clean-install   wipe old image, fresh install      完整重装（可加 --clean-mini）
   --check-update    check online update (read-only)    检查更新
   --update          online OTA update, keep settings   在线更新
   --uninstall       uninstall, keep Android books      卸载（保留书）
+  --uninstall-all   uninstall and delete kept data     彻底卸载（书和账号也删）
   --diagnose        write /mnt/us/veradroid-diag-report.txt  深度诊断
   --upload-log      upload anonymised diagnostics      上传诊断日志
   --optimize        repair perms / leftovers / Wi-Fi   一键修复优化
@@ -1144,6 +1552,7 @@ Usage: sh veradroid-manager.sh [options] <command>
   --clean-mini      with --clean-install / --optimize: remove a coexisting Mini
   --resize-mb <N>   with --optimize: grow data.img to N MB (>=512)
   --force           force the update                   强制更新
+  --yes, -y         skip the "tap twice" confirmation  跳过“点两次”确认
   -h, --help        this help                          帮助
 No arguments in a terminal: numbered menu.  终端里不带参数：数字菜单。
 EOF
@@ -1162,8 +1571,10 @@ interactive_menu() {
             "  7) 上传隐私安全诊断日志" \
             "  8) 一键修复与性能优化" \
             "  9) 查看当前状态" \
+            "  s) 启动 Android      t) 停止 Android" \
+            "  r) 回到上一版        a) 彻底卸载（书和账号也删）" \
             "  0) 退出"
-        printf '请输入编号 [0-9]: '
+        printf '请输入编号: '
         IFS= read -r _ch || break
         case "$_ch" in
             1) cmd_install ;;
@@ -1175,6 +1586,10 @@ interactive_menu() {
             7) cmd_upload_log ;;
             8) cmd_optimize ;;
             9) cmd_status ;;
+            s|S) cmd_start ;;
+            t|T) cmd_stop ;;
+            r|R) cmd_rollback ;;
+            a|A) cmd_uninstall_all ;;
             0|q|Q) break ;;
             *) printf '无效输入: %s\n' "$_ch" ;;
         esac
@@ -1190,15 +1605,19 @@ while [ $# -gt 0 ]; do
         --check-update|check-update)   ACTION="check-update" ;;
         --update|update)               ACTION="update" ;;
         --uninstall|uninstall)         ACTION="uninstall" ;;
+        --uninstall-all|uninstall-all) ACTION="uninstall-all" ;;
         --diagnose|diagnose)           ACTION="diagnose" ;;
         --upload-log|upload-log)       ACTION="upload-log" ;;
         --optimize|optimize)           ACTION="optimize" ;;
         --status|status)               ACTION="status" ;;
+        --start|start)                 ACTION="start" ;;
+        --stop|stop)                   ACTION="stop" ;;
+        --rollback|rollback)           ACTION="rollback" ;;
         --dry-run)                     VD_DRY_RUN=1 ;;
         --yes|-y)                      VD_YES=1 ;;
         --force)                       VD_FORCE=1 ;;
         --clean-mini)                  VD_CLEAN_MINI=1 ;;
-        --resize-mb)                   shift; VD_RESIZE_MB="${1:-0}" ;;
+        --resize-mb)                   [ $# -ge 2 ] || { printf '%s\n' "--resize-mb 后面要跟 MB 数" >&2; exit 2; }; shift; VD_RESIZE_MB="$1" ;;
         -h|--help|help)                show_help; exit 0 ;;
         *)                             printf '未知参数: %s\n' "$1" >&2; show_help >&2; exit 2 ;;
     esac
@@ -1229,8 +1648,12 @@ case "$ACTION" in
     check-update)  cmd_check_update ;;
     update)        cmd_update ;;
     uninstall)     cmd_uninstall ;;
+    uninstall-all) cmd_uninstall_all ;;
     diagnose)      cmd_diagnose ;;
     upload-log)    cmd_upload_log ;;
     optimize)      cmd_optimize ;;
     status)        cmd_status ;;
+    start)         cmd_start ;;
+    stop)          cmd_stop ;;
+    rollback)      cmd_rollback ;;
 esac

@@ -79,7 +79,10 @@ final class InboxSync {
                     continue;
                 }
                 String name = safe(f.optString("filename", "book.epub"));
-                File out = unique(new File(dir, name));
+                // 稍后读（N2）：官网把网页 / 公众号文章排成的 EPUB 放进 Books/稍后读，和别的书分开
+                File into = dir;
+                if ("稍后读".equals(f.optString("subject", ""))) { File rl = new File(dir, "稍后读"); if (rl.isDirectory() || rl.mkdirs()) into = rl; }
+                File out = unique(new File(into, name));
                 String dl = f.optString("download", "");
                 String url = dl + (dl.indexOf('?') >= 0 ? "&" : "?") + "device_id=" + enc(device) + "&token=" + enc(token);
                 download(url, out, f.optString("sha256", ""), f.optLong("size", -1));

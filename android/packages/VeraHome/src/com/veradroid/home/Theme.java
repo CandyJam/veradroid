@@ -103,8 +103,11 @@ final class Theme {
         return m < FIT_FILL || m > FIT_CENTER ? FIT_FILL : m;
     }
 
+    /** 亮度不低于它就当白纸（见 buildInk）。改了这个值要改 keyFor 里的版本号，旧缓存才会重做。 */
+    private static final int PAPER = 236;
+
     private static String keyFor(File f, int w, int h, int fit, int dim, boolean color) {
-        return f.getName() + "|" + f.lastModified() + "|" + f.length() + "|" + w + "x" + h + "|" + fit + "|" + dim + (color ? "|c" : "");
+        return "p" + PAPER + "|" + f.getName() + "|" + f.lastModified() + "|" + f.length() + "|" + w + "x" + h + "|" + fit + "|" + dim + (color ? "|c" : "");
     }
 
     private static File cacheDir() { return Store.cache("wall"); }
@@ -290,6 +293,9 @@ final class Theme {
                 for (int x = 0; x < w; x++) {
                     int c = row[x];
                     int lum = (((c >> 16) & 0xff) * 77 + ((c >> 8) & 0xff) * 150 + (c & 0xff) * 29) >> 8;
+                    // 白点：照片 / 扫描图的“白底”常是 240 上下的浅灰，墨水屏加了对比度就成了一块灰方框（#292）。
+                    // 把 PAPER 以上算纯白纸，其余按比例拉开
+                    if (!dots) lum = lum >= PAPER ? 255 : lum * 255 / PAPER;
                     int ink = (255 - lum) * keep / 255;
                     // 网点（阅读背景）：只有纯黑点和白纸。墨水屏的“对比度”会把很淡的灰直接拉成白，
                     // 纯黑点不受影响；Bayer 4×4 有序抖动，墨量多少就是点有多密

@@ -17,8 +17,10 @@ grep -qE 'Animat|ValueAnimator' $M/src/com/veradroid/ime/*.java && fail "no anim
 if [ -n "$DAT" ] && command -v javac >/dev/null 2>&1 && javac -version >/dev/null 2>&1; then
     o=${TMPDIR:-/tmp}/vd-ime-jvm.$$; rm -rf $o; mkdir -p $o
     javac -encoding UTF-8 -nowarn -d $o $M/src/com/veradroid/ime/PinyinDict.java $M/src/com/veradroid/ime/PinyinDecoder.java \
-        $M/src/com/veradroid/ime/UserDict.java $M/src/com/veradroid/ime/KeyGrid.java $M/tests-jvm/com/veradroid/ime/*.java 2>&1 | grep -v '^Note' 
-    java -cp $o com.veradroid.ime.DecoderTest $M/assets/pinyin.dat; rc=$?; rm -rf $o; [ $rc = 0 ] || fail "DecoderTest"
+        $M/src/com/veradroid/ime/UserDict.java $M/src/com/veradroid/ime/KeyGrid.java $M/src/com/veradroid/ime/Kana.java $M/tests-jvm/com/veradroid/ime/*.java 2>&1 | grep -v '^Note' 
+    java -cp $o com.veradroid.ime.DecoderTest $M/assets/pinyin.dat; rc=$?
+    java -cp $o com.veradroid.ime.KanaTest || rc=1
+    rm -rf $o; [ $rc = 0 ] || fail "DecoderTest / KanaTest"
 else
     echo "no JDK or no dictionary here: JVM tests skipped"
 fi

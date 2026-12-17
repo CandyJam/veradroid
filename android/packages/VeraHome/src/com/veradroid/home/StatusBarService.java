@@ -106,8 +106,13 @@ public class StatusBarService extends Service {
      */
     private static final Object OWN_BAR_APP = new Object();
     static boolean ownsStatusBar(String pkg) { return pkg != null && pkg.startsWith("org.koreader."); }
-    static void onForeground(Context c, String pkg) {
-        boolean hide = ownsStatusBar(pkg), was;
+    /** 微信读书的阅读页：它自己左下角有时间，这一条盖在正文顶上（#224 / #207）。书架等别的页面照常显示。可在设置里关掉这个让位。 */
+    static boolean readerPage(Context c, String cls) {
+        return "com.tencent.weread.ReaderFragmentActivity".equals(cls) && Store.prefs(c, "home").getBoolean("sb_hide_reader", true);
+    }
+    static void onForeground(Context c, String pkg) { onForeground(c, pkg, null); }
+    static void onForeground(Context c, String pkg, String cls) {
+        boolean hide = ownsStatusBar(pkg) || readerPage(c, cls), was;
         synchronized (StatusBarService.class) { was = suppressors.contains(OWN_BAR_APP); }
         if (hide == was) return;
         suppress(OWN_BAR_APP, hide);
@@ -186,8 +191,8 @@ public class StatusBarService extends Service {
         if (clock != null) {
             String fmt = cfg.optString("clock_format", Ui.clockPattern(this));
             String now;
-            try { now = new SimpleDateFormat(fmt, Locale.CHINA).format(new Date()); }
-            catch (Throwable t) { now = new SimpleDateFormat("HH:mm", Locale.CHINA).format(new Date()); }
+            try { now = L.dateFormat(fmt).format(new Date()); }
+            catch (Throwable t) { now = L.dateFormat("HH:mm").format(new Date()); }
             String text = cfg.optString("text", "").trim();
             if (!cfg.optBoolean("clock", true)) now = "";
             String clockText = text.length() == 0 ? now : now.length() == 0 ? text : text + "   " + now;
@@ -244,9 +249,40 @@ public class StatusBarService extends Service {
                     if ("1".equals(hst.get("charging"))) charging = true;
                 } catch (Throwable ignored) { }
             }
+            if (battIcon != null) { battIcon.setVisibility(p >= 0 && batt.getVisibility() == View.VISIBLE ? View.VISIBLE : View.GONE); battIcon.set(p, charging); }
             String battText = p >= 0 ? p + "%" : "";
             if (!battText.equals(String.valueOf(batt.getText()))) batt.setText(battText);
             Stats.sampleBattery(this, p, charging);
+        }
+    }
+
+    private BattIconView battIcon;
+
+    /** 电池图标：外框 + 正极小头，里面按电量涂黑，充电时画一道白闪电。不抗锯齿（理由同时间）。 */
+    static final class BattIconView extends View {
+        private final android.graphics.Paint p = new android.graphics.Paint();
+        private int pct = -1; private boolean chg;
+        BattIconView(Context c) { super(c); }
+        void set(int v, boolean ch) { if (v != pct || ch != chg) { pct = v; chg = ch; invalidate(); } }
+        @Override protected void onDraw(android.graphics.Canvas c) {
+            int w = getWidth(), h = getHeight();
+            int sw = Math.max(2, Math.round(getResources().getDisplayMetrics().density * 1.2f));
+            int nub = Math.max(2, w / 10);
+            p.setColor(Color.BLACK); p.setStyle(android.graphics.Paint.Style.FILL);
+            c.drawRect(w - nub, h / 3, w, h - h / 3, p);
+            int bx = w - nub;
+            c.drawRect(0, 0, bx, sw, p); c.drawRect(0, h - sw, bx, h, p);
+            c.drawRect(0, 0, sw, h, p); c.drawRect(bx - sw, 0, bx, h, p);
+            int in = sw * 2;
+            int fw = Math.round((bx - 2 * in) * Math.max(0, Math.min(100, pct)) / 100f);
+            if (fw > 0) c.drawRect(in, in, in + fw, h - in, p);
+            if (chg) {
+                android.graphics.Path z = new android.graphics.Path();
+                float mx = bx / 2f, u = h / 12f;
+                z.moveTo(mx + u * 1.5f, u * 1.5f); z.lineTo(mx - u * 3f, h / 2f + u); z.lineTo(mx, h / 2f + u);
+                z.lineTo(mx - u * 1.5f, h - u * 1.5f); z.lineTo(mx + u * 3f, h / 2f - u); z.lineTo(mx, h / 2f - u); z.close();
+                p.setColor(Color.WHITE); c.drawPath(z, p);
+            }
         }
     }
 
@@ -298,7 +334,7 @@ public class StatusBarService extends Service {
         row.setBackgroundColor(Color.WHITE);
         row.setPadding(dp(8), dp(2), dp(4), dp(2));
         clock = Ui.text(this, "", 14, true);
-        batt = Ui.text(this, "", 13, true);
+        batt = Ui.text(this, "", 14, true);   // 和左边时间同一字号（#218）
         clock.setGravity(Gravity.CENTER_VERTICAL | Gravity.LEFT);
         batt.setGravity(Gravity.CENTER_VERTICAL | Gravity.RIGHT);
         // 不抗锯齿：状态栏每分钟只刷时钟那一小块，用的是 DU（只有黑白两级）+ 抖动。抗锯齿字边上的灰点被抖成斜纹，
@@ -308,7 +344,14 @@ public class StatusBarService extends Service {
             tv.getPaint().setAntiAlias(false);
             tv.getPaint().setSubpixelText(false);
         }
-        row.addView(clock, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1));
+        // 第十二轮：和桌面同一种状态栏——时间居中，右边 Wi-Fi、蓝牙、电池图标 + 百分比（左边空着，主题文字仍跟在时间前面）
+        clock.setGravity(Gravity.CENTER);
+        row.addView(new View(this), new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1));
+        row.addView(clock, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.MATCH_PARENT));
+        LinearLayout right = new LinearLayout(this);
+        right.setGravity(Gravity.CENTER_VERTICAL | Gravity.RIGHT);
+        row.addView(right, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1));
+        LinearLayout row0 = row; row = right;
         wifiIcon = new WifiIconView(this);
         wifiIcon.setVisibility(View.GONE);
         LinearLayout.LayoutParams wp = new LinearLayout.LayoutParams(dp(17), dp(16));
@@ -319,6 +362,10 @@ public class StatusBarService extends Service {
         LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(dp(16), dp(16));
         bp.rightMargin = dp(6);
         row.addView(btIcon, bp);
+        battIcon = new BattIconView(this);
+        LinearLayout.LayoutParams bip = new LinearLayout.LayoutParams(dp(22), dp(11));
+        bip.rightMargin = dp(5);
+        row.addView(battIcon, bip);
         row.addView(batt, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.MATCH_PARENT));
         // 状态栏只有 20dp 高（现在是系统的 status_bar_height，24dp）。以前用 14dp 的线条箭头（﹀）：线只有 2 像素，墨水屏抖动后又淡又细，看起来像残缺的，
         // 还贴着屏幕右边。改成实心倒三角 ▼（14dp 宽、8dp 高），离右边 10dp；整行仍然都能点开面板。
@@ -342,9 +389,9 @@ public class StatusBarService extends Service {
         if (builtBlocks) {
             // 方块风格：只有时间和电量（粗体），右边留出同样的边距；底下一条实心黑线（2 像素以上，不是会抖成虚线的 1 像素）
             Fonts.apply(batt, true);
-            batt.setTextSize(13);
             batt.setPadding(0, 0, dp(8), 0);
         } else row.addView(chev, cp);
+        row = row0;
         // Click or short pull-down both open the panel.  There is no black
         // divider rule: on e-ink a 1px rule reads as a thick, broken line.
         row.setOnTouchListener(new View.OnTouchListener() {
@@ -495,7 +542,8 @@ public class StatusBarService extends Service {
 
         @Override protected void onDraw(android.graphics.Canvas c) {
             float w = getWidth(), h = getHeight();
-            float cx = w / 2f, by = h * 0.86f, u = Math.min(w, h) * 0.125f;
+            // #349：以前底边在 0.86h，整个图形落在 0.2h–0.9h，和旁边的电池比偏低；底边提到 0.80h，图形上下居中（0.14h–0.84h）
+            float cx = w / 2f, by = h * 0.80f, u = Math.min(w, h) * 0.125f;
             c.drawCircle(cx, by - u * 0.2f, Math.max(1.5f, u * 0.55f), dot);
             arc.setPathEffect(state == MiniLogic.WIFI_NOLINK ? dash : null);
             for (int k = 1; k <= 3; k++) {
@@ -521,6 +569,8 @@ public class StatusBarService extends Service {
         private final android.graphics.Path path = new android.graphics.Path();
         private final boolean boxed;
         private int state = MiniLogic.BT_OFF;
+        /** 符号占格子的比例（1 = 原来的大小）。阅读角落小图标里旁边的 Wi-Fi / 电量笔画细，蓝牙原大显得大一号（反馈 #339） */
+        float glyph = 1f;
 
         BtIconView(Context c, boolean boxed) {
             super(c);
@@ -556,10 +606,10 @@ public class StatusBarService extends Service {
                 c.drawRect(s, s, w - s, h - s, frame);
             }
             float cx = w * 0.50f, my = h * 0.50f;
-            float padY = h * (boxed ? 0.18f : 0.12f);
+            float padY = h * 0.5f * (1f - (1f - 2f * (boxed ? 0.18f : 0.12f)) * glyph);
             float top = padY, bot = h - padY;
-            float rx = cx + Math.min(w, h) * (boxed ? 0.22f : 0.28f);
-            float lx = cx - Math.min(w, h) * (boxed ? 0.20f : 0.25f);
+            float rx = cx + Math.min(w, h) * (boxed ? 0.22f : 0.28f) * glyph;
+            float lx = cx - Math.min(w, h) * (boxed ? 0.20f : 0.25f) * glyph;
             float uy = top + (my - top) * 0.50f;
             float ly = my + (bot - my) * 0.50f;
             p.setPathEffect(state == MiniLogic.BT_ON ? dash : null);

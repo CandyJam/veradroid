@@ -25,6 +25,7 @@ final class Deco {
     private Deco() { }
 
     static Typeface font(Typeface fallback, String... names) {
+        if (LaunchGuard.safe) return fallback;   // 安全模式：不借 Kindle 的字体文件
         for (String n : names) {
             java.io.File f = new java.io.File("/data/media/0/KindleFonts", n);
             if (f.isFile()) try { return Typeface.createFromFile(f); } catch (Throwable ignored) { }
@@ -32,13 +33,16 @@ final class Deco {
         return fallback;
     }
     private static Typeface display, serif, serifB, song, songB;
+    /** 画占位封面时取字体用（Fonts.serif 要 Context；Application 级，不会泄漏 Activity）。 */
+    static volatile Context sCtx;
     static synchronized Typeface display() { if (display == null) display = font(Typeface.create(Typeface.SERIF, Typeface.BOLD), "Baskerville-Bold.ttf", "BookerlyDisplay-Bold.ttf", "Bookerly-Bold.ttf", "Palatino-Bold.ttf"); return display; }
     static synchronized Typeface serif() { if (serif == null) serif = font(Typeface.create(Typeface.SERIF, Typeface.NORMAL), "Bookerly-Regular.ttf", "Baskerville-Regular.ttf", "Palatino-Regular.ttf"); return serif; }
     static synchronized Typeface serifBold() { if (serifB == null) serifB = font(Typeface.create(Typeface.SERIF, Typeface.BOLD), "Bookerly-Bold.ttf", "Baskerville-Bold.ttf", "Palatino-Bold.ttf"); return serifB; }
     static synchronized Typeface song() { if (song == null) song = font(Typeface.DEFAULT, "STSongMedium.ttf", "STSongTC.ttf"); return song; }
     static synchronized Typeface songBold() { if (songB == null) songB = font(Typeface.DEFAULT_BOLD, "STSongBold.ttf", "STSongMedium.ttf"); return songB; }
 
-    static final int INK = Color.BLACK, DARK = Color.rgb(60, 60, 60), MID = Color.rgb(120, 120, 120), LIGHT = Color.rgb(205, 205, 205);
+    // 小字 / 点线以前用 60 灰（墨水屏上抖成网点、发虚），统一成纯黑；封面图案里的浅灰纹理保留
+    static final int INK = Color.BLACK, DARK = Color.BLACK, MID = Color.rgb(120, 120, 120), LIGHT = Color.rgb(205, 205, 205);
 
     static void dots(Canvas cv, Paint p, float x0, float x1, float y, float r, float gap) {
         p.setStyle(Paint.Style.FILL); p.setColor(DARK); p.setPathEffect(null);
@@ -75,6 +79,9 @@ final class Deco {
      *   ··························································
      */
     static class MastheadView extends View {
+        /** 首页卡片单独的大小（FB-315），建卡片时从 Ui.cardScale 取一次。 */
+        private final float sc = Ui.cardScale;
+        private float dd() { return getResources().getDisplayMetrics().density * sc; }
         private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final android.text.TextPaint tp = new android.text.TextPaint(Paint.ANTI_ALIAS_FLAG);
         private String[] poem;
@@ -89,7 +96,7 @@ final class Deco {
                 int y = n.get(Calendar.YEAR), m = n.get(Calendar.MONTH) + 1, dd = n.get(Calendar.DAY_OF_MONTH);
                 String[] l = Lunar.lunar(y, m, dd);
                 String term = Lunar.term(y, m, dd);
-                if (l != null) lunar = "农历" + l[0] + l[1] + (term != null ? " · " + term : "");
+                if (l != null) lunar = Lunar.label(l) + (term != null ? " · " + Lunar.termShow(term) : "");
             } catch (Throwable ignored) { }
             setClickable(true);
             setOnClickListener(new OnClickListener() { @Override public void onClick(View v) {
@@ -97,64 +104,40 @@ final class Deco {
                 c.startActivity(it);
             } });
         }
+        /**
+         * 第九轮：报头改成“今日书摘”——日期挪到首页顶上的问候语里，这里只留一句书摘：
+         * 左上一个大号引号，宋体 / Bookerly 的引文，右下一行出处。不画框、不画线，靠留白。
+         */
+        private android.text.StaticLayout quote(int w) {
+            if (poem == null) return null;
+            String line = poem[2] + (poem[3] != null && poem[3].length() > 0 ? "\n" + poem[3] : "");
+            float d = dd();
+            tp.setTypeface(Fonts.serif(getContext())); tp.setColor(INK); tp.setTextSize(d * 17); tp.setFakeBoldText(false);
+            int tw = (int) Math.max(d * 80, w - d * 34);
+            return new android.text.StaticLayout(line, tp, tw, android.text.Layout.Alignment.ALIGN_NORMAL, 1.3f, 0, false);
+        }
         @Override protected void onMeasure(int ws, int hs) {
             int w = MeasureSpec.getSize(ws);
-            setMeasuredDimension(w, Ui.dp(getContext(), 132));
+            float d = dd();
+            android.text.StaticLayout l = quote(w);
+            int lines = l == null ? 0 : Math.min(4, l.getLineCount());
+            int qh = l == null ? 0 : l.getLineBottom(lines - 1);
+            setMeasuredDimension(w, l == null ? 0 : (int) (d * 18 + qh + d * 22));
         }
         @Override protected void onDraw(Canvas cv) {
-            float w = getWidth(), h = getHeight(), d = getResources().getDisplayMetrics().density;
-            Calendar cal = Calendar.getInstance();
-            doubleRule(cv, p, 0, w, d * 2, d * 2.5f);
-            float top = d * 14;
-            // 大号日期
-            tp.setTypeface(display()); tp.setColor(INK); tp.setTextSize(d * 74);
-            String day = String.valueOf(cal.get(Calendar.DAY_OF_MONTH));
-            float dayW = tp.measureText(day);
-            cv.drawText(day, 0, top + d * 66, tp);
-            float x = dayW + d * 14;
-            p.setStyle(Paint.Style.FILL); p.setColor(INK);
-            cv.drawRect(x, top + d * 8, x + d * 2, top + d * 86, p);
-            x += d * 12;
-            tp.setTypeface(serifBold()); tp.setTextSize(d * 17);
-            cv.drawText(EN_MON[cal.get(Calendar.MONTH)] + " · " + CN_MON[cal.get(Calendar.MONTH)] + " " + cal.get(Calendar.YEAR), x, top + d * 22, tp);
-            tp.setTypeface(songBold()); tp.setTextSize(d * 19); tp.setFakeBoldText(true);
-            cv.drawText(CN_DOW[cal.get(Calendar.DAY_OF_WEEK) - 1], x, top + d * 50, tp);
-            tp.setFakeBoldText(false);
-            float cnW = tp.measureText(CN_DOW[0]);
-            tp.setTypeface(serif()); tp.setTextSize(d * 13); tp.setColor(DARK);
-            cv.drawText("· " + EN_DOW[cal.get(Calendar.DAY_OF_WEEK) - 1], x + cnW + d * 6, top + d * 50, tp);
-            tp.setTypeface(song()); tp.setTextSize(d * 15);
-            if (lunar != null && lunar.length() > 0) cv.drawText(lunar, x, top + d * 76, tp);
-            float leftEnd = x + d * 150;
-            // 右边：连续阅读印章（圆形双圈）
-            float sr = d * 36, scx = w - sr - d * 2, scy = top + d * 46;
-            p.setStyle(Paint.Style.STROKE); p.setColor(INK); p.setStrokeWidth(d * 2);
-            cv.drawCircle(scx, scy, sr, p);
-            p.setStrokeWidth(d * 1); cv.drawCircle(scx, scy, sr * 0.84f, p);
-            tp.setTypeface(Typeface.DEFAULT); tp.setColor(DARK); tp.setTextSize(d * 10); tp.setTextAlign(Paint.Align.CENTER);
-            cv.drawText("连续阅读", scx, scy - sr * 0.38f, tp);
-            tp.setTypeface(display()); tp.setColor(INK); tp.setTextSize(d * 28);
-            cv.drawText(String.valueOf(streak), scx, scy + d * 10, tp);
-            tp.setTypeface(Typeface.DEFAULT); tp.setColor(DARK); tp.setTextSize(d * 10);
-            cv.drawText("DAYS · 天", scx, scy + sr * 0.62f, tp);
+            float w = getWidth(), d = dd();
+            android.text.StaticLayout l = quote((int) w);
+            if (l == null) return;
+            tp.setTypeface(serifBold()); tp.setColor(INK); tp.setTextSize(d * 44);
+            cv.drawText("\u201C", 0, d * 42, tp);
+            int lines = Math.min(4, l.getLineCount());
+            tp.setTypeface(Fonts.serif(getContext())); tp.setTextSize(d * 17);
+            cv.save(); cv.translate(d * 34, d * 18); cv.clipRect(0, 0, w, l.getLineBottom(lines - 1)); l.draw(cv); cv.restore();
+            tp.setTypeface(Fonts.typeface(getContext())); tp.setTextSize(d * 13); tp.setTextAlign(Paint.Align.RIGHT);
+            String by = "—— " + poem[1] + (poem[0] != null && poem[0].length() > 0 ? "《" + poem[0] + "》" : "");
+            while (by.length() > 6 && tp.measureText(by) > w - d * 34) by = by.substring(0, by.length() - 2) + "…";
+            cv.drawText(by, w, d * 18 + l.getLineBottom(lines - 1) + d * 17, tp);
             tp.setTextAlign(Paint.Align.LEFT);
-            // 中间：每日一句（宋体）
-            float qx0 = Math.max(leftEnd, w * 0.46f), qx1 = scx - sr - d * 14;
-            if (poem != null && qx1 - qx0 > d * 80) {
-                String line = poem[2] + (poem[3] != null && poem[3].length() > 0 ? "\n" + poem[3] : "");
-                tp.setTypeface(song()); tp.setColor(INK); tp.setTextSize(d * 15);
-                android.text.StaticLayout l = new android.text.StaticLayout(line, tp, (int) (qx1 - qx0), android.text.Layout.Alignment.ALIGN_NORMAL, 1.2f, 0, false);
-                int lines = Math.min(3, l.getLineCount());
-                cv.save(); cv.translate(qx0, top + d * 10); cv.clipRect(0, 0, qx1 - qx0, l.getLineBottom(lines - 1)); l.draw(cv); cv.restore();
-                tp.setTextSize(d * 12); tp.setColor(DARK); tp.setTextAlign(Paint.Align.RIGHT);
-                String by = "—— " + poem[1] + "《" + poem[0] + "》";
-                while (by.length() > 6 && tp.measureText(by) > qx1 - qx0) by = by.substring(0, by.length() - 2) + "…";
-                cv.drawText(by, qx1, top + d * 10 + l.getLineBottom(lines - 1) + d * 18, tp);
-                tp.setTextAlign(Paint.Align.LEFT);
-                p.setStyle(Paint.Style.FILL); p.setColor(LIGHT);
-                cv.drawRect(qx0 - d * 10, top + d * 8, qx0 - d * 8, top + d * 84, p);
-            }
-            dots(cv, p, d * 2, w - d * 2, h - d * 6, d * 1.3f, d * 6);
         }
     }
 
@@ -163,6 +146,9 @@ final class Deco {
      * 右边在读的书和进度，底下细条形码。点它打开阅读日票。
      */
     static class TodayStub extends View {
+        /** 首页卡片单独的大小（FB-315），建卡片时从 Ui.cardScale 取一次。 */
+        private final float sc = Ui.cardScale;
+        private float dd() { return getResources().getDisplayMetrics().density * sc; }
         private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final android.text.TextPaint tp = new android.text.TextPaint(Paint.ANTI_ALIAS_FLAG);
         private TicketArt.Day day;
@@ -174,76 +160,57 @@ final class Deco {
                 c.startActivity(new Intent(c, JournalActivity.class).putExtra("art", 1).addFlags(Intent.FLAG_ACTIVITY_NO_ANIMATION));
             } });
         }
-        @Override protected void onMeasure(int ws, int hs) { setMeasuredDimension(MeasureSpec.getSize(ws), Ui.dp(getContext(), 118)); }
+        /**
+         * 第九轮：不再是锯齿票据（英文小字、条形码、撕口），改成一条素净的“今天”：
+         * 三个数字（Bookerly）+ 名字，细竖线隔开；宽的屏幕右边再放“本周”（第二十九轮起，以前是“在读”的书名）。上下各一条细线。
+         */
+        @Override protected void onMeasure(int ws, int hs) { setMeasuredDimension(MeasureSpec.getSize(ws), (int) (dd() * 96)); }
         @Override protected void onDraw(Canvas cv) {
-            float w = getWidth(), h = getHeight(), d = getResources().getDisplayMetrics().density;
+            float w = getWidth(), h = getHeight(), d = dd();
             if (day == null) return;
-            // 外形：左右锯齿 + 上下直边，左边 28% 处一道撕口
-            Path body = new Path();
-            body.addRect(d * 2, d * 2, w - d * 2, h - d * 2, Path.Direction.CW);
-            Path cut = new Path();
-            float bite = d * 6, step = d * 18;
-            for (float y = step / 2; y < h; y += step) { cut.addCircle(d * 2, y, bite, Path.Direction.CW); cut.addCircle(w - d * 2, y, bite, Path.Direction.CW); }
-            float split = w * 0.27f;
-            cut.addCircle(split, d * 2, d * 9, Path.Direction.CW); cut.addCircle(split, h - d * 2, d * 9, Path.Direction.CW);
-            body.op(cut, Path.Op.DIFFERENCE);
-            p.setPathEffect(null);
-            p.setStyle(Paint.Style.FILL); p.setColor(Color.WHITE); cv.drawPath(body, p);
-            p.setStyle(Paint.Style.STROKE); p.setColor(INK); p.setStrokeWidth(d * 2); cv.drawPath(body, p);
-            p.setStrokeWidth(d * 1.2f); p.setPathEffect(new DashPathEffect(new float[] { d * 4, d * 3 }, 0));
-            cv.drawLine(split, d * 14, split, h - d * 14, p); p.setPathEffect(null);
-            // 左：TODAY / 今日 / 日期
-            tp.setTypeface(Typeface.DEFAULT); tp.setColor(DARK); tp.setTextSize(d * 10);
-            cv.drawText("阅读日票 · RECEIPT", d * 18, d * 24, tp);
-            tp.setTypeface(display()); tp.setColor(INK); tp.setTextSize(d * 30);
-            float ts = d * 30;
-            while (ts > d * 14 && tp.measureText("TODAY") > split - d * 30) { ts -= d; tp.setTextSize(ts); }
-            cv.drawText("TODAY", d * 16, d * 58, tp);
-            tp.setTypeface(serifBold()); tp.setTextSize(d * 13); tp.setColor(DARK);
-            cv.drawText(day.date + "  " + day.weekday.replace(" · ", " "), d * 18, d * 80, tp);
-            tp.setTypeface(Typeface.DEFAULT_BOLD); tp.setTextSize(d * 15); tp.setColor(INK);
-            cv.drawText("状态：" + day.status, d * 18, d * 102, tp);
-            // 中：三格
+            float hl = Math.max(1, Math.round(d * 0.6f));
+            p.setStyle(Paint.Style.FILL); p.setColor(INK); p.setPathEffect(null);
+            cv.drawRect(0, 0, w, hl, p);
+            cv.drawRect(0, h - hl, w, h, p);
             int streak = 0;
             try { streak = Journal.streak(getContext()); } catch (Throwable ignored) { }
-            String[][] cells = { { "READING", "今日时长", TicketArt.shortMin(day.todayMin) }, { "PAGES", "今日翻页", String.valueOf(day.todayPages) }, { "STREAK", "连续天数", String.valueOf(streak) } };
-            float cx0 = split + d * 14, colW = (w * 0.66f - cx0) / 3;
+            String[][] cells = { { TicketArt.shortMin(day.todayMin), L.t("今天读了") }, { String.valueOf(day.todayPages), L.t("翻页") }, { String.valueOf(streak), L.t("连续天数") } };
+            boolean wide = w > d * 380;
+            float colW = (wide ? w * 0.62f : w) / 3f;
             for (int i = 0; i < 3; i++) {
-                float x = cx0 + colW * i;
-                tp.setTypeface(Typeface.DEFAULT); tp.setTextSize(d * 9.5f); tp.setColor(DARK);
-                cv.drawText(cells[i][0], x, d * 26, tp);
-                tp.setTextSize(d * 11); cv.drawText(cells[i][1], x, d * 41, tp);
-                tp.setTypeface(serifBold()); tp.setTextSize(d * 24); tp.setColor(INK);
-                float vs = d * 24;
-                while (vs > d * 12 && tp.measureText(cells[i][2]) > colW - d * 8) { vs -= d; tp.setTextSize(vs); }
-                cv.drawText(cells[i][2], x, d * 74, tp);
-                if (i > 0) { p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(d); p.setColor(DARK); cv.drawLine(x - d * 7, d * 16, x - d * 7, d * 80, p); }
+                float x = i * colW + (i == 0 ? 0 : d * 16);
+                tp.setTypeface(Fonts.serif(getContext())); tp.setColor(INK); tp.setTextSize(d * 30); tp.setFakeBoldText(false);
+                cv.drawText(cells[i][0], x, d * 50, tp);
+                tp.setTypeface(Fonts.typeface(getContext())); tp.setTextSize(d * 13);
+                cv.drawText(cells[i][1], x, d * 74, tp);
+                if (i > 0) cv.drawRect(i * colW, d * 22, i * colW + hl, h - d * 22, p);
             }
-            // 右：在读的书 + 进度
-            float rx = w * 0.68f, rw = w - d * 18 - rx;
-            tp.setTypeface(Typeface.DEFAULT); tp.setTextSize(d * 10); tp.setColor(DARK);
-            cv.drawText("在读 READING", rx, d * 26, tp);
-            tp.setTypeface(songBold()); tp.setFakeBoldText(true); tp.setTextSize(d * 16); tp.setColor(INK);
-            String t = day.title.length() > 0 ? "《" + day.title + "》" : "还没开始";
-            while (t.length() > 3 && tp.measureText(t) > rw) t = t.substring(0, t.length() - 2) + (t.endsWith("》") ? "…》" : "…");
-            cv.drawText(t, rx, d * 50, tp);
-            tp.setFakeBoldText(false);
-            if (day.total > 0) {
-                float frac = Math.max(0.02f, Math.min(1f, day.at / (float) day.total));
-                p.setStyle(Paint.Style.FILL); p.setColor(LIGHT); cv.drawRect(rx, d * 60, rx + rw, d * 66, p);
-                p.setColor(INK); cv.drawRect(rx, d * 60, rx + rw * frac, d * 66, p);
-                tp.setTypeface(serif()); tp.setTextSize(d * 11); tp.setColor(DARK);
-                cv.drawText(day.at + " / " + day.total + " 页 · " + Math.round(frac * 100) + "%", rx, d * 82, tp);
+            if (wide) {
+                float rx = w * 0.62f + d * 16, rw = w - rx;
+                cv.drawRect(w * 0.62f, d * 22, w * 0.62f + hl, h - d * 22, p);
+                tp.setTypeface(Fonts.typeface(getContext())); tp.setTextSize(d * 13);
+                // 第二十九轮：右边不再写“在读 某书”（和上面“继续阅读”重复），改成“本周”：一共读了多久 + 最近 7 天七个小方块，
+                // 读满一天（≥ MIN_DAY_MIN 分钟）涂黑、没读满空心，今天那格下面一道短线（Kobo 的“人话数字”，不画图表）
+                int[] wk = new int[7]; int sum = 0;
+                long now = System.currentTimeMillis();
+                for (int k = 0; k < 7; k++) {
+                    try { wk[k] = Journal.minutes(getContext(), Journal.day(now - (6 - k) * 86400000L)); } catch (Throwable ignored) { }
+                    sum += wk[k];
+                }
+                cv.drawText(L.t("本周"), rx, d * 32, tp);
+                tp.setTypeface(Fonts.serif(getContext())); tp.setTextSize(d * 20);
+                cv.drawText(TicketArt.shortMin(sum), rx, d * 56, tp);
+                float sq = Math.round(Math.min(d * 12, (rw - d * 6 * 6) / 7f)), gap = sq > 0 ? (rw - sq * 7) / 6f : 0;   // 整数像素：墨水屏上小数坐标的边会被抗锯齿摊成灰点
+                gap = Math.min(gap, d * 8);
+                float sy = Math.round(d * 66), sw = Math.max(2f, Math.round(d));
+                for (int k = 0; k < 7; k++) {
+                    float sx = Math.round(rx + k * (sq + gap));
+                    if (wk[k] >= Journal.MIN_DAY_MIN) { p.setStyle(Paint.Style.FILL); cv.drawRect(sx, sy, sx + sq, sy + sq, p); }
+                    else { p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(sw); cv.drawRect(sx + sw / 2, sy + sw / 2, sx + sq - sw / 2, sy + sq - sw / 2, p); }
+                    if (k == 6) { p.setStyle(Paint.Style.FILL); cv.drawRect(sx, sy + sq + d * 3, sx + sq, sy + sq + d * 3 + sw, p); }
+                }
+                p.setStyle(Paint.Style.FILL);
             }
-            // 底：细条形码 + 小字
-            long seed = 1125899906842597L;
-            for (char ch : (day.no + day.title).toCharArray()) seed = 31 * seed + ch;
-            java.util.Random rnd = new java.util.Random(seed);
-            float bx = split + d * 14, by = h - d * 31, bh = d * 10;
-            p.setStyle(Paint.Style.FILL); p.setColor(INK);
-            while (bx < w - d * 20) { float bw = d * (1 + rnd.nextInt(3)); cv.drawRect(bx, by, bx + bw, by + bh, p); bx += bw + d * (1 + rnd.nextInt(2)); }
-            tp.setTypeface(Typeface.MONOSPACE); tp.setTextSize(d * 9); tp.setColor(DARK);
-            cv.drawText("NO." + day.no + " · 点开看完整日票", split + d * 14, h - d * 7, tp);
         }
     }
 
@@ -255,67 +222,115 @@ final class Deco {
      */
     static void cover(Canvas c, Paint p, android.text.TextPaint tp, Lib.Book b, int w, int h) {
         String title = b.title == null ? "" : b.title;
-        int style = Math.abs(title.hashCode()) % 4;
+        int style = (title.hashCode() & 0x7fffffff) % 4;
         float u = Math.min(w, h) / 100f;
         c.drawColor(Color.WHITE);
+        if (LaunchGuard.safe || u <= 0) { plainCover(c, p, tp, title, b.ext(), w, h); return; }
         p.setPathEffect(null);
         String ext = b.ext().toUpperCase(Locale.US);
         String author = b.author == null ? "" : b.author;
-        switch (style) {
-        case 0: {   // 双线框
-            p.setStyle(Paint.Style.STROKE); p.setColor(INK); p.setStrokeWidth(u * 1.6f);
-            c.drawRect(u * 6, u * 6, w - u * 6, h - u * 6, p);
-            p.setStrokeWidth(u * 0.6f);
-            c.drawRect(u * 10, u * 10, w - u * 10, h - u * 10, p);
-            fleuron(c, p, w / 2f, u * 20, u * 2.2f, u * 10);
-            titleBlock(c, tp, title, u * 14, h * 0.30f, w - u * 28, h * 0.42f, u, INK);
-            fleuron(c, p, w / 2f, h - u * 26, u * 2.2f, u * 10);
-            small(c, tp, author.length() > 0 ? author : ext, w / 2f, h - u * 15, u, DARK);
+        // 第十一轮：占位封面改成“书系设计封面”——上半部按书名生成一幅纯黑白几何图案（同心圆、斜条、点阵、色块、日出、棋盘），
+        // 下半部白底：宋体 / Bookerly 书名、作者、右下格式。同一本书每次都一样，一排书各不相同，又是同一套书系的样子。
+        int h2 = title.hashCode() & 0x7fffffff;
+        int pat = h2 % 6;
+        float m = u * 6;                      // 外边距
+        float pb = h * 0.56f;                 // 图案区底边
+        p.setStyle(Paint.Style.FILL); p.setColor(INK);
+        c.save();
+        c.clipRect(m, m, w - m, pb);
+        float L = m, T = m, R = w - m, B = pb, W = R - L, H = B - T, cx = (L + R) / 2f, cy = (T + B) / 2f;
+        float lw = Math.max(1.5f, u * 1.4f);
+        switch (pat) {
+        case 0: {   // 同心圆，偏到一角
+            float ox = L + W * (0.25f + ((h2 >> 4) % 3) * 0.25f), oy = B;
+            p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(lw * 1.6f);
+            for (float r = u * 6; r < W * 1.4f; r += u * 7) c.drawCircle(ox, oy, r, p);
             break; }
-        case 1: {   // 顶部深色书名条
-            p.setStyle(Paint.Style.FILL); p.setColor(Color.rgb(40, 40, 40));
-            c.drawRect(0, h * 0.14f, w, h * 0.58f, p);
-            p.setColor(Color.WHITE); c.drawRect(u * 6, h * 0.14f + u * 3, w - u * 6, h * 0.14f + u * 3.8f, p);
-            c.drawRect(u * 6, h * 0.58f - u * 3.8f, w - u * 6, h * 0.58f - u * 3, p);
-            titleBlock(c, tp, title, u * 10, h * 0.18f, w - u * 20, h * 0.36f, u, Color.WHITE);
-            small(c, tp, ext, w / 2f, h * 0.09f, u, DARK);
-            small(c, tp, author.length() > 0 ? author : "VERADROID", w / 2f, h * 0.70f, u, DARK);
-            dots(c, p, u * 14, w - u * 14, h * 0.78f, u * 0.8f, u * 4);
+        case 1: {   // 斜条纹，粗细交替
+            p.setStyle(Paint.Style.STROKE);
+            int k = 0;
+            for (float x = L - H; x < R + H; x += u * 8, k++) { p.setStrokeWidth(k % 3 == 0 ? u * 4 : lw); c.drawLine(x, B, x + H, T, p); }
             break; }
-        case 2: {   // 左书脊 + 斜纹头
-            p.setStyle(Paint.Style.FILL); p.setColor(Color.rgb(70, 70, 70));
-            c.drawRect(0, 0, w * 0.12f, h, p);
-            p.setColor(LIGHT); p.setStrokeWidth(u * 1.2f); p.setStyle(Paint.Style.STROKE);
-            c.save(); c.clipRect(w * 0.12f, 0, w, h * 0.22f);
-            for (float x = -h; x < w; x += u * 6) c.drawLine(x, h * 0.22f, x + h * 0.22f, 0, p);
-            c.restore();
-            p.setColor(INK); p.setStrokeWidth(u * 0.8f); c.drawLine(w * 0.12f, h * 0.22f, w, h * 0.22f, p);
-            titleBlock(c, tp, title, w * 0.18f, h * 0.30f, w * 0.76f, h * 0.40f, u, INK);
-            small(c, tp, author.length() > 0 ? author : ext, w * 0.56f, h - u * 12, u, DARK);
+        case 2: {   // 点阵，越往下点越大
+            int cols = 7; float gap = W / cols;
+            for (int i = 0; i < cols; i++) for (float y = T + gap / 2; y < B; y += gap) {
+                float rr = gap * 0.12f + gap * 0.30f * (y - T) / H;
+                c.drawCircle(L + gap * (i + 0.5f), y, rr, p);
+            }
             break; }
-        default: {  // 中间圆章
-            p.setStyle(Paint.Style.STROKE); p.setColor(INK); p.setStrokeWidth(u * 1.2f);
-            c.drawRect(u * 5, u * 5, w - u * 5, h - u * 5, p);
-            float r = Math.min(w, h) * 0.34f, cx = w / 2f, cy = h * 0.42f;
-            c.drawCircle(cx, cy, r, p);
-            p.setStrokeWidth(u * 0.5f); c.drawCircle(cx, cy, r * 0.86f, p);
-            String first = title.length() > 0 ? title.substring(0, 1) : "书";
-            tp.setTypeface(songBold()); tp.setFakeBoldText(true); tp.setColor(INK); tp.setTextSize(r * 0.95f); tp.setTextAlign(Paint.Align.CENTER);
-            c.drawText(first, cx, cy + r * 0.33f, tp);
-            tp.setFakeBoldText(false); tp.setTextAlign(Paint.Align.LEFT);
-            titleBlock(c, tp, title, u * 10, h * 0.72f, w - u * 20, h * 0.16f, u * 0.8f, INK);
-            small(c, tp, ext, w / 2f, h - u * 10, u, DARK);
+        case 3: {   // 瑞士风长短横块
+            float bh = H / 9f;
+            for (int i = 0; i < 9; i += 2) {
+                float len = W * (0.35f + (((h2 >> (i + 2)) & 7) / 7f) * 0.6f);
+                if (((h2 >> i) & 1) == 0) c.drawRect(L, T + i * bh, L + len, T + (i + 1) * bh, p);
+                else c.drawRect(R - len, T + i * bh, R, T + (i + 1) * bh, p);
+            }
+            break; }
+        case 4: {   // 日出：一轮实心半圆 + 下面水平线
+            float r = W * 0.30f, hy = T + H * 0.62f;
+            c.drawCircle(cx, hy, r, p);
+            c.drawRect(L, hy, R, B, p);
+            p.setColor(Color.WHITE);
+            for (float y = hy + u * 3; y < B; y += u * 5) c.drawRect(L, y, R, y + Math.max(1f, u * 1.2f), p);
+            p.setColor(INK);
+            break; }
+        default: {  // 黑白三角棋盘
+            float sz = W / 4f;
+            for (int i = 0; i < 4; i++) for (int j = 0; j * sz < H; j++) {
+                float x0 = L + i * sz, y0 = T + j * sz;
+                Path tr = new Path();
+                if (((i + j + h2) & 1) == 0) { tr.moveTo(x0, y0); tr.lineTo(x0 + sz, y0); tr.lineTo(x0, y0 + sz); }
+                else { tr.moveTo(x0 + sz, y0); tr.lineTo(x0 + sz, y0 + sz); tr.lineTo(x0, y0 + sz); }
+                tr.close(); c.drawPath(tr, p);
+            }
             break; }
         }
+        c.restore();
+        p.setStyle(Paint.Style.FILL); p.setColor(INK);
+        c.drawRect(m, pb, w - m, pb + Math.max(1f, u * 0.8f), p);   // 图案下沿一道线
+        // 书名
+        tp.setTypeface(Fonts.serif(sCtx)); tp.setFakeBoldText(false); tp.setColor(INK);
+        float ts = Math.max(u * 8, Math.min(u * 12, w / Math.max(4f, Math.min(8f, title.length() * 0.9f))));
+        tp.setTextSize(ts);
+        int tw = (int) (w - m * 2 - u * 2);
+        android.text.StaticLayout tl = new android.text.StaticLayout(title, tp, Math.max(1, tw), android.text.Layout.Alignment.ALIGN_NORMAL, 1.1f, 0, false);
+        float ty = pb + u * 6;
+        float room = h - u * 16 - ty;
+        int lines = tl.getLineCount();
+        while (lines > 1 && tl.getLineBottom(lines - 1) > room) lines--;
+        c.save(); c.translate(m + u, ty); c.clipRect(0, 0, tw, tl.getLineBottom(lines - 1)); tl.draw(c); c.restore();
+        tp.setTypeface(Fonts.typeface(sCtx)); tp.setTextSize(u * 5.5f);
+        String au = author;
+        while (au.length() > 1 && tp.measureText(au) > w * 0.6f) au = au.substring(0, au.length() - 2) + "…";
+        if (au.length() > 0) c.drawText(au, m + u, h - u * 8, tp);
+        tp.setTextAlign(Paint.Align.RIGHT); tp.setLetterSpacing(0.12f);
+        c.drawText(ext, w - m - u, h - u * 8, tp);
+        tp.setLetterSpacing(0); tp.setTextAlign(Paint.Align.LEFT);
+    }
+    /** 安全模式的书封：白底细框，书名居中，格式名在下（2.0.88 以前的画法）。 */
+    private static void plainCover(Canvas c, Paint p, android.text.TextPaint tp, String title, String ext, int w, int h) {
+        p.setStyle(Paint.Style.STROKE); p.setColor(INK); p.setStrokeWidth(Math.max(1, w / 80f));
+        c.drawRect(1, 1, w - 1, h - 1, p);
+        tp.setTypeface(Typeface.DEFAULT_BOLD); tp.setFakeBoldText(false); tp.setColor(INK);
+        float ts = Math.max(12f, w / 8.5f);
+        tp.setTextSize(ts);
+        int pad = Math.max(6, w / 12), lw = Math.max(10, w - 2 * pad);
+        android.text.StaticLayout l = new android.text.StaticLayout(title, tp, lw, android.text.Layout.Alignment.ALIGN_CENTER, 1.1f, 0, false);
+        int lines = Math.min(l.getLineCount(), h > w ? 4 : 2);
+        int th = lines > 0 ? l.getLineBottom(lines - 1) : 0;
+        c.save(); c.translate(pad, Math.max(4, (h - th) / 2 - h / 14)); c.clipRect(0, 0, lw, th); l.draw(c); c.restore();
+        tp.setTextSize(ts * 0.62f); tp.setTextAlign(Paint.Align.CENTER);
+        c.drawText(ext == null ? "" : ext.toUpperCase(Locale.US), w / 2f, h - ts * 0.7f, tp);
+        tp.setTextAlign(Paint.Align.LEFT);
     }
     private static void titleBlock(Canvas c, android.text.TextPaint tp, String s, float x, float y, float w, float hMax, float u, int color) {
         tp.setTypeface(songBold()); tp.setFakeBoldText(true); tp.setColor(color);
         float size = u * 13;
         android.text.StaticLayout l;
-        while (true) {
+        for (int guard = 0; ; guard++) {
             tp.setTextSize(size);
             l = new android.text.StaticLayout(s, tp, (int) Math.max(10, w), android.text.Layout.Alignment.ALIGN_CENTER, 1.1f, 0, false);
-            if (l.getHeight() <= hMax || size < u * 6) break;
+            if (l.getHeight() <= hMax || size < u * 6 || guard >= 12 || u <= 0) break;
             size -= u;
         }
         int lines = l.getLineCount();

@@ -50,10 +50,16 @@ public class SwitcherActivity extends Activity {
         root.addView(hd);
         root.addView(Ui.rule(this, 2, Color.BLACK));
         blk = Blocks.on(this);
-        if (blk) {   // 方块风格：整张单子是双线框 + 投影，标题上面一行英文小字，标题下面一条粗黑线
-            hd.removeView(ht);
-            hd.addView(Blocks.titled(this, "Switch apps", "切换应用", 22, true));
-            ((LinearLayout.LayoutParams) hd.getChildAt(0).getLayoutParams()).rightMargin = Ui.dp(this, 10);
+        if (blk) {   // 第十四轮：去掉图标和粗黑线，宋体常规标题 + 右边一行小字（有几个在后台），下面一条细线，和设置页的页头一个样子
+            hd.removeAllViews();
+            ht = Ui.text(this, "切换应用", 26, false);
+            Fonts.title(ht);
+            hd.addView(ht, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+            countLabel = Ui.text(this, "", 13, false);
+            hd.addView(countLabel);
+            hd.setPadding(0, Ui.dp(this, 4), 0, Ui.dp(this, 10));
+            root.removeViewAt(1);
+            root.addView(Blocks.hair(this));
         }
 
         list = new LinearLayout(this);
@@ -76,6 +82,7 @@ public class SwitcherActivity extends Activity {
     }
 
     private LinearLayout list, footBox;
+    private android.widget.TextView countLabel;
     private View root;
     private boolean blk;
     private int appCount;
@@ -142,13 +149,14 @@ public class SwitcherActivity extends Activity {
             none.setPadding(0, Ui.dp(this, 20), 0, Ui.dp(this, 20));
             list.addView(none);
         }
-        list.addView(item("桌面", Icons.Kind.GRID, null, null, -1, new View.OnClickListener() {
+        list.addView(item("桌面", Icons.Kind.HOME, null, null, -1, new View.OnClickListener() {
             @Override public void onClick(View v) {
                 startActivity(HomeActivity.homeIntent(SwitcherActivity.this));
                 finish();
             }
         }));
         appCount = n;
+        count();
         footBox.removeAllViews();
         footBox.addView(footer(n));
     }
@@ -159,12 +167,16 @@ public class SwitcherActivity extends Activity {
      * 底下一行：左边“可用 / 总内存”，右边“全部关闭”。点垃圾桶不问，锁着的留下，关完回桌面。
      * 内存只在打开切换器、关掉一个应用以后各读一次（/proc/meminfo），不定时刷新。
      */
+    private void count() {
+        if (countLabel != null) countLabel.setText(L.t(appCount > 0 ? appCount + " 个在后台" : ""));
+    }
+
     private View footer(int apps) {
         LinearLayout f = new LinearLayout(this);
         f.setOrientation(LinearLayout.HORIZONTAL);
         f.setGravity(Gravity.CENTER_VERTICAL);
         f.setPadding(0, Ui.dp(this, 12), 0, 0);
-        mem = Ui.text(this, memLine(), 15, false);
+        mem = Ui.text(this, memLine(), blk ? 13 : 15, false);
         f.addView(mem, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         if (apps > 0) {
             View.OnClickListener all = new View.OnClickListener() { @Override public void onClick(View v) { closeAll(); } };
@@ -205,6 +217,7 @@ public class SwitcherActivity extends Activity {
         if (row != null && row.getParent() == list) {
             list.removeView(row);
             appCount = Math.max(0, appCount - 1);
+            count();
             if (appCount == 0) {
                 android.widget.TextView none = Ui.text(this, "没有正在运行的应用", 18, false);
                 none.setPadding(0, Ui.dp(this, 20), 0, Ui.dp(this, 20));
@@ -294,14 +307,17 @@ public class SwitcherActivity extends Activity {
         r.setGravity(Gravity.CENTER_VERTICAL);
         r.setPadding(0, Ui.dp(this, 12), 0, Ui.dp(this, 12));
         if (kind != null) {
-            r.addView(new Icons.IconView(this, kind), new LinearLayout.LayoutParams(Ui.dp(this, 40), Ui.dp(this, 40)));
+            // 和应用图标同宽（48dp 的格子里画 32dp 的线条图标），名字才对得齐
+            android.widget.FrameLayout ib = new android.widget.FrameLayout(this);
+            ib.addView(new Icons.IconView(this, kind), new android.widget.FrameLayout.LayoutParams(Ui.dp(this, 32), Ui.dp(this, 32), Gravity.CENTER));
+            r.addView(ib, new LinearLayout.LayoutParams(Ui.dp(this, 48), Ui.dp(this, 48)));
         }
         if (icon != null) {
             ImageView iv = new ImageView(this);
             iv.setImageDrawable(icon);
             r.addView(iv, new LinearLayout.LayoutParams(Ui.dp(this, 48), Ui.dp(this, 48)));
         }
-        android.widget.TextView t = Ui.text(this, label, blk ? 20 : 22, blk);
+        android.widget.TextView t = Ui.text(this, label, blk ? 19 : 22, false);   // 第十四轮：应用名常规字重（以前方块风格一行行粗体）
         t.setPadding(Ui.dp(this, (icon != null || kind != null) ? 16 : 0), 0, 0, 0);
         r.addView(t, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         r.setOnClickListener(l);
@@ -326,7 +342,7 @@ public class SwitcherActivity extends Activity {
             r.addView(x, xl);
         }
         box.addView(r);
-        box.addView(blk ? Blocks.hair(this) : Ui.rule(this, 1, Color.LTGRAY));
+        box.addView(blk ? Blocks.hair(this) : Ui.rule(this, 1, Color.BLACK));
         if (blk) { r.setClickable(true); Blocks.fast(r); }
         return box;
     }

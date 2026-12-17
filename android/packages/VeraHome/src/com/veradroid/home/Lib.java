@@ -77,6 +77,7 @@ final class Lib {
     static void addListener(Listener l) { if (!listeners.contains(l)) listeners.add(l); }
     static void removeListener(Listener l) { listeners.remove(l); }
     static int version() { return version; }
+    static void bump() { version++; }
     static List<Book> all() { return books; }
     static boolean isEmpty() { return books.isEmpty(); }
 
@@ -217,6 +218,7 @@ final class Lib {
     /** 后台重新扫一遍书的目录；和手里的一样就不通知任何人。minAgeMs：离上次扫描不到这么久就不扫。任意线程可调。 */
     static void scan(Context c, final long minAgeMs) {
         if (c == null) return;
+        loadPrefs(c);
         final Context app = c.getApplicationContext();
         if (Looper.myLooper() != Looper.getMainLooper()) {
             ui.post(new Runnable() {
@@ -376,7 +378,7 @@ final class Lib {
     static List<Book> recentlyRead(int n) {
         List<Book> read = new ArrayList<Book>(), unread = new ArrayList<Book>();
         for (Book b : books) {
-            if (b.hideRecent) continue;
+            if (b.hideRecent || hiddenKfx(b)) continue;
             (b.lastRead > 1 ? read : unread).add(b);
         }
         Collections.sort(read, new Comparator<Book>() { @Override public int compare(Book a, Book b) {
@@ -461,10 +463,18 @@ final class Lib {
         return out;
     }
 
+    /** 书库 / 文件页里不列 KFX（Kindle 专有格式，这边打不开；从 Kindle 书库带过来的一大堆挡着找能读的书，反馈 #331）。默认不列，设置里可以改回来 */
+    static final String HIDE_KFX_KEY = "lib_hide_kfx";
+    static boolean hideKfx = true;
+    /** 设置里关了 KFX 时，最近阅读 / 继续阅读也不出现它（#373） */
+    static boolean hiddenKfx(Book b) { return hideKfx && b != null && b.path != null && b.path.toLowerCase(Locale.US).endsWith(".kfx"); }
+    static void loadPrefs(Context c) { try { hideKfx = Store.prefs(c, "home").getBoolean(HIDE_KFX_KEY, true); } catch (Throwable ignored) { } }
+
     static List<Book> sorted(final int sort, int filter, String query) {
         List<Book> out = new ArrayList<Book>();
         String q = query == null ? "" : query.trim().toLowerCase(Locale.US);
         for (Book b : books) {
+            if (hideKfx && b.path != null && b.path.toLowerCase(Locale.US).endsWith(".kfx")) continue;
             if (filter == FILTER_READING && !(b.lastRead > 0 && b.percent < 100)) continue;
             if (filter == FILTER_UNREAD && (b.lastRead > 0 || b.percent > 0)) continue;
             if (filter == FILTER_DONE && b.percent < 100) continue;
@@ -621,6 +631,14 @@ final class Lib {
 
     /** 点一本书：直接进阅读器，回到上次的位置。只有用户自己在菜单里选了“每次询问”才问。 */
     static void open(final Activity a, final Book b) {
+        // KFX：Kindle 专有格式（亚马逊的书基本都带版权保护），内置阅读器和 KOReader 都打不开（群反馈 12-11：“书架上有 KFX”）
+        if (b.path != null && b.path.toLowerCase(Locale.US).endsWith(".kfx")) {
+            new VeraDialog.Builder(a).title(b.title)
+                .message("KFX 是 Kindle 专有的电子书格式，通常带版权保护，VeraDroid 的阅读器和 KOReader 都打不开。\n\n请回到 Kindle，在原生书库里打开这本书。")
+                .positive("回到 Kindle", new Runnable() { @Override public void run() { HostLink.cmd("exit"); } })
+                .negative("取消", null).show();
+            return;
+        }
         String def = Store.prefs(a, "home").getString("reader_default", "builtin");
         if (!b.builtin() || ("koreader".equals(def) && koreaderInstalled(a))) { openKoreader(a, b); return; }
         if ("ask".equals(def)) {

@@ -13,7 +13,7 @@ import java.io.File;
  * - 设置里选了“系统字体”（霞鹜文楷之类，键 system_font_path）：一律用它，粗体是它的合成粗体（和以前一样）；
  *   方块风格界面字重选“粗”时正文也用它的合成粗体（这种字体一般只有一种字重，没有真粗体可换）。
  * - 经典风格：系统默认字体（Roboto + DroidSansFallback），和以前一样。
- * - 方块风格：界面字重（显示与刷新 → 界面字重，键 ui_weight：0 常规 / 1 中粗 / 2 粗，默认 2）。
+ * - 方块风格：界面字重（显示与刷新 → 界面字重，键 ui_weight：0 常规 / 1 中粗 / 2 粗，默认 1）。
  *   中粗 / 粗用真正的粗字形，不是把细字描粗：英文和数字用 Kindle 自带的 Amazon Ember（Medium / Bold / Heavy），
  *   中文用 Kindle 自带的华文黑体（STHeitiMedium / STHeitiBold）。这些字体只在运行时从机器上读
  *   （宿主把 /usr/java/lib/fonts 只读挂在 /data/media/0/KindleFonts），不拷进镜像、不进仓库。
@@ -28,9 +28,14 @@ final class Fonts {
     static final String[] WEIGHT_L = { "常规", "中粗", "粗" };
     static final String KINDLE = "/data/media/0/KindleFonts/";
 
-    /** 0 常规，1 中粗，2 粗（默认）。只在方块风格、没有选系统字体时起作用。 */
+    /**
+     * 0 常规，1 中粗（默认），2 粗。只在方块风格、没有选系统字体时起作用。
+     * 默认从“粗”改成“中粗”（2026-12 美术调整）：“粗”档正文用 Bold、标题用 Heavy，整页都是粗字，没有层次；
+     * “中粗”正文 Medium、标题 Bold，墨水屏上对比度照样够，标题和正文分得开。自己选过的不受影响。
+     */
+    static final int DEFAULT_WEIGHT = 0;   // 第八轮：默认“常规”（Ember Regular + 华文黑体），粗体只给栏目名和当前项
     static int weight(Context c) {
-        try { return Math.max(0, Math.min(2, Store.prefs(c, "home").getInt(WEIGHT_KEY, 2))); } catch (Throwable t) { return 2; }
+        try { return Math.max(0, Math.min(2, Store.prefs(c, "home").getInt(WEIGHT_KEY, DEFAULT_WEIGHT))); } catch (Throwable t) { return DEFAULT_WEIGHT; }
     }
 
     private static volatile String cachedKey;
@@ -63,7 +68,13 @@ final class Fonts {
             try { cached = Typeface.createFromFile(p); } catch (Throwable ignored) { }
             // 选了系统字体（霞鹜文楷之类，只有一种字重）：方块风格里粗体描粗；界面字重“粗”时正文也描粗
             if (cached != null && blocks) { boldFake = w > 0; bodyFake = w == 2; if (w > 0) cachedBold = cached; }
-        } else if (blocks && w > 0) {
+        } else if (w == 0) {   // 第十轮：经典风格也用 Kindle 字体（以前经典一直是系统默认字体）
+            // 常规档以前直接用 Roboto + DroidSansFallback（系统默认字体，中英文不搭）；现在也用 Kindle 自己的字体
+            cached = family("Regular", "STHeitiMedium");
+            cachedBold = family("Bold", "STHeitiBold");
+            boldFake = cachedBold != null && !lastRealCjk;
+            tight = cached != null;
+        } else if (w > 0) {
             // 正文 / 粗体两种角色各用哪一档字形
             cached = family(w == 2 ? "Bold" : "Medium", w == 2 ? "STHeitiBold" : "STHeitiMedium");
             bodyFake = cached != null && !lastRealCjk && w == 2;
@@ -132,7 +143,7 @@ final class Fonts {
             android.graphics.Canvas cv = new android.graphics.Canvas(bm);
             float baseline = 24f - (fm.ascent + fm.descent) * 0.5f;
             if (Float.isNaN(baseline) || Float.isInfinite(baseline) || baseline < 4f || baseline > 44f) baseline = 32f;
-            cv.drawText("中Aa0", 4f, baseline, p);
+            cv.drawText(L.t("中Aa0"), 4f, baseline, p);
             int[] px = new int[96 * 48];
             bm.getPixels(px, 0, 96, 0, 0, 96, 48);
             for (int i = 0; i < px.length; i++) {
@@ -184,6 +195,54 @@ final class Fonts {
     }
 
     static Typeface bold(Context c) { load(c); return cachedBold; }
+
+    /**
+     * 标题字体（第八轮）：中文华文宋体、英文数字 Bookerly——Kindle 自带的书籍字体，页面大标题和书名用它，像一本书的扉页。
+     * 机器上没有就用系统衬线体。选了“系统字体”的用户照旧用自己选的。
+     */
+    private static volatile Typeface serifTf;
+    private static volatile boolean serifTried;
+    static Typeface serif(Context c) {
+        // #360：选了系统字体时，刊头的每日一句 / 诗句也用它（以前固定 Bookerly + 宋体，和界面其它字对不上）
+        try {
+            String sp = Store.prefs(c, "home").getString("system_font_path", "");
+            if (sp != null && sp.length() > 0) { Typeface u = typeface(c); if (u != null) return u; }
+        } catch (Throwable ignored) { }
+        if (serifTried) return serifTf;
+        synchronized (Fonts.class) {
+            if (!serifTried) {
+                Typeface t = null;
+                if (!LaunchGuard.safe) t = pair(KINDLE + "Bookerly-Regular.ttf", KINDLE + "STSongMedium.ttf");
+                serifTf = t != null ? t : Typeface.SERIF;
+                serifTried = true;
+            }
+        }
+        return serifTf;
+    }
+
+    /** 大标题、书名：用标题字体（选了系统字体时用系统字体）。 */
+    static void title(TextView t) {
+        Context c = t.getContext();
+        String p = "";
+        try { p = Store.prefs(c, "home").getString("system_font_path", ""); } catch (Throwable ignored) { }
+        if (p != null && p.length() > 0) { apply(t, false); return; }
+        t.setTypeface(serif(c));
+        t.getPaint().setFakeBoldText(false);
+    }
+
+    private static Typeface pair(String latin, String cjk) {
+        try {
+            if (!new File(latin).canRead() || !new File(cjk).canRead()) return null;
+            Class<?> ff = Class.forName("android.graphics.FontFamily");
+            java.lang.reflect.Method add = ff.getMethod("addFont", String.class, int.class);
+            Object a = ff.newInstance(), b = ff.newInstance();
+            if (!(Boolean) add.invoke(a, latin, 0) || !(Boolean) add.invoke(b, cjk, 0)) return null;
+            Object arr = java.lang.reflect.Array.newInstance(ff, 2);
+            java.lang.reflect.Array.set(arr, 0, a);
+            java.lang.reflect.Array.set(arr, 1, b);
+            return (Typeface) Typeface.class.getMethod("createFromFamiliesWithDefault", arr.getClass()).invoke(null, arr);
+        } catch (Throwable e) { android.util.Log.w("VeraHome", "serif font: " + e); return null; }
+    }
 
     static void apply(TextView t, boolean bold) {
         load(t.getContext());

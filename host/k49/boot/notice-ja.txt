@@ -1,0 +1,13 @@
+Kindle is shutting down: VeraDroid not started	Kindle をシャットダウン中のため、VeraDroid は起動しませんでした
+VeraDroid: update still installing, try again later	VeraDroid のアップデートをインストール中です。しばらくしてからもう一度お試しください
+VeraDroid is resuming, please wait	VeraDroid を再開しています。しばらくお待ちください
+VeraDroid is starting, please wait	VeraDroid を起動しています。しばらくお待ちください
+VeraDroid: the last install did not finish, run the installer again	VeraDroid：前回のインストールが完了していません。インストーラーをもう一度実行してください
+VeraDroid: the system image is still in use by the last run. Restart the Kindle (hold power), then try again	VeraDroid：システムイメージが前回の実行で使用中のままです。電源ボタンを長押しして Kindle を再起動してから、もう一度お試しください
+VeraDroid: system files missing, run the installer again	VeraDroid：システムファイルが見つかりません。インストーラーをもう一度実行してください
+VeraDroid: the system image does not match this Kindle, reinstall	VeraDroid：システムイメージがこの Kindle に対応していません。再インストールしてください
+VeraDroid: could not pause the Kindle UI, not started	VeraDroid：Kindle の画面を一時停止できなかったため、起動しませんでした
+VeraDroid: no usable touch screen, not started	VeraDroid：使用できるタッチパネルが見つからないため、起動しませんでした
+VeraDroid: this firmware (5.17) needs a newer package, reinstall	VeraDroid：このファームウェア（5.17）には新しいパッケージが必要です。再インストールしてください
+VeraDroid: Android could not be started, back to Kindle	VeraDroid：Android を起動できなかったため、Kindle に戻りました
+VeraDroid: the binder module did not load, back to Kindle. Restart the Kindle and try again	VeraDroid：binder モジュールを読み込めなかったため、Kindle に戻りました。Kindle を再起動してからもう一度お試しください

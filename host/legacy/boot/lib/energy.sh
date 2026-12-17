@@ -28,7 +28,13 @@ bat_baseline() { # 起算点：uptime 秒 电量
     echo "$(cut -d. -f1 /proc/uptime) $b" > $W/bat.start
 }
 bat_state() { if [ -f $W/saver_frozen ]; then echo saver; elif [ -f $W/frozen ]; then echo frozen; else echo run; fi; }
+# 最近约两天的电量记录给桌面读（容器里 /dev/kfb/battery.log，tmpfs）：桌面按“运行 / 冻结 / 屏保或休眠”分开算耗电（功能清单 R4）
+bat_mirror() {
+    tail -n 320 $SYS/battery.log > $X/battery.log.tmp 2>/dev/null && chmod 644 $X/battery.log.tmp && mv -f $X/battery.log.tmp $X/battery.log
+    rm -f $X/battery.log.tmp 2>/dev/null; return 0
+}
 bat_log() {
+    [ -f $X/battery.log ] || bat_mirror
     now=$(cut -d. -f1 /proc/uptime)
     [ $((now - $(cat $W/bat.logt 2>/dev/null || echo -9999))) -ge 600 ] || return 0
     echo $now > $W/bat.logt
@@ -37,6 +43,7 @@ bat_log() {
     f=$SYS/battery.log
     [ "$( { wc -c < $f; } 2>/dev/null || echo 0)" -gt 65536 ] && { tail -c 32768 $f > $f.tmp 2>/dev/null && mv -f $f.tmp $f; }
     echo "$(date +%s) $b $c $(bat_state)" >> $f
+    bat_mirror
     # 充电或者电量回升：起算点重设
     set -- $(cat $W/bat.start 2>/dev/null)
     if [ $c = 1 ] || [ -z "$2" ] || [ "$b" -gt "$2" ]; then bat_baseline; fi

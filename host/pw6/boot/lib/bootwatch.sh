@@ -175,12 +175,12 @@ boot_heal_pre() {
 # 第二次也卡住、已经回到 Kindle：屏幕上写清楚原因和现场文件在哪（vd_notice 在后台补画约 15 秒）。空间不够时点出来
 bw_notice() { # 最后进度% 原因
     bn_free=$(df -k /mnt/base-us 2>/dev/null | awk 'NR > 1 { l = $0 } END { n = split(l, a, " "); if (n >= 3) print int(a[n - 2] / 1024) }')
-    bn_zh=; bn_en=
+    bn_zh=; bn_en=; bn_ja=
     case "$bn_free" in
         ''|*[!0-9]*) ;;
-        *) if [ "$bn_free" -lt 200 ]; then bn_zh="Kindle 存储只剩 ${bn_free} MB，可能是空间不够；请先删掉一些书或用“清理残留空间”。"; bn_en=" Only ${bn_free} MB free on the Kindle: probably out of space."; fi ;;
+        *) if [ "$bn_free" -lt 200 ]; then bn_zh="Kindle 存储只剩 ${bn_free} MB，可能是空间不够；请先删掉一些书或用“清理残留空间”。"; bn_en=" Only ${bn_free} MB free on the Kindle: probably out of space."; bn_ja="Kindle の空き容量が ${bn_free} MB しかありません。容量不足の可能性があります。"; fi ;;
     esac
-    ( sleep 3; vd_notice "VeraDroid 没能启动：Android 开机两次都卡在 ${1}% 左右（$2），已回到 Kindle。${bn_zh} 再点一次可以重试；一直这样的话请把 veradroid/state 里的 boot-stall-*.txt 发给我们，或在 KUAL 里选“卸载 / 清理”。" "VeraDroid did not start: boot stalled at ${1}% twice ($2), back on the Kindle.${bn_en} Details: veradroid/state/boot-stall-*.txt" ) </dev/null >>/tmp/veradroid-stop.log 2>&1 &
+    ( sleep 3; vd_notice "VeraDroid 没能启动：Android 开机两次都卡在 ${1}% 左右（$2），已回到 Kindle。${bn_zh} 再点一次可以重试；一直这样的话请把 veradroid/state 里的 boot-stall-*.txt 发给我们，或在 KUAL 里选“卸载 / 清理”。" "VeraDroid did not start: boot stalled at ${1}% twice ($2), back on the Kindle.${bn_en} Details: veradroid/state/boot-stall-*.txt" 15 "VeraDroid を起動できませんでした：Android の起動が 2 回とも ${1}% 付近（$2）で止まったため、Kindle に戻りました。${bn_ja}もう一度タップすると再試行できます。詳細：veradroid/state/boot-stall-*.txt" ) </dev/null >>/tmp/veradroid-stop.log 2>&1 &
 }
 boot_watch() {
     bw_conf
@@ -242,6 +242,12 @@ boot_watch() {
                 bw_diag "$last" "$bw_why" "$ev" "$bw_el" "$bw_q"
                 bw_fail "$last" "$n" "$ev"
                 if [ -f $W/boot.retry ]; then
+                    if type vd_rollback_auto >/dev/null 2>&1 && vd_rollback_auto; then
+                        # 刚更新的这一版两次都没开机：停掉，用上一版重新启动（veradroid.sh 看到回退请求先换回去）
+                        ( exec >>/tmp/veradroid-stop.log 2>&1; sh $VD/boot/stop.sh >/dev/null 2>&1; setsid sh $VD/boot/veradroid.sh home </dev/null >/tmp/vdretry.out 2>&1 & ) &
+                        kill $bw_w 2>/dev/null
+                        return
+                    fi
                     t "boot stalled again at ${last}%: return to kindle"
                     exec >>/tmp/veradroid-stop.log 2>&1; sh $VD/boot/stop.sh >/dev/null 2>&1
                     # 两次都没起来、已经回到 Kindle：在书库上写清楚发生了什么、记录在哪

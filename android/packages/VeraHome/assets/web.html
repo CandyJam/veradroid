@@ -207,6 +207,7 @@ pre.log .e{color:#ff8a8a}pre.log .w{color:#ffcb6b}pre.log mark{background:#4a6bd
 .icn .n{font-size:12px;margin-top:4px}.icn .badge{position:absolute;top:6px;right:6px;padding:2px 6px}
 img.shot{max-width:100%;max-height:75vh;border-radius:10px;border:1px solid var(--line);display:block;background:#fff}
 .placeholder{border:2px dashed var(--line2);border-radius:var(--r);padding:30px 16px;text-align:center;color:var(--muted)}
+.pgRemote{display:grid;grid-template-columns:1fr 1.6fr;gap:12px;margin-top:10px}.pgRemote .btn{min-height:96px;font-size:22px;justify-content:center}
 </style>
 </head>
 <body>
@@ -361,6 +362,10 @@ img.shot{max-width:100%;max-height:75vh;border-radius:10px;border:1px solid var(
    <label class="sub" style="display:flex;align-items:center;gap:6px"><span class="switch"><input type="checkbox" id="shotAuto"><span></span></span>每 10 秒刷新</label>
    <button class="btn sm pri" id="shotBtn">截取当前屏幕</button><button class="btn sm" id="clearBtn">清除残影</button><a class="btn sm" id="shotSave" hidden download="kindle-screen.png"><svg class="i" data-i="download"></svg>PNG</a></div>
    <div id="shotBox" class="empty"><svg class="i" data-i="camera"></svg>点“截取当前屏幕”看看 Kindle 上现在显示的是什么</div></div>
+  <div class="card" style="grid-column:1/-1"><div class="h"><svg class="i" data-i="book"></svg>翻页遥控<span class="sp"></span>
+   <label class="sub" style="display:flex;align-items:center;gap:6px"><span class="switch"><input type="checkbox" id="pgShot"><span></span></span>翻完截屏</label></div>
+   <p class="sub">手机当翻页器：点下面的按钮，等于按了一下 Kindle 的翻页键。电脑上也可以按键盘的 ← → 或空格。在“应用优化”里给不认翻页键的应用打开“翻页键改成点屏幕”，这里也会跟着生效。</p>
+   <div class="btns pgRemote"><button class="btn" id="pgPrev">‹ 上一页</button><button class="btn pri" id="pgNext">下一页 ›</button></div></div>
   <div class="card"><div class="h"><svg class="i" data-i="sun"></svg>显示<span class="sp"></span><span class="sub">和下拉面板同步，立即生效</span></div><div id="dispSets"><div class="skel"></div><div class="skel"></div></div></div>
   <div class="card"><div class="h"><svg class="i" data-i="refresh"></svg>更新</div><div id="updSets"></div>
    <div class="btns" style="margin-top:10px"><button class="btn sm" id="updBtn">检查更新</button></div><div id="updInfo" class="sub" style="margin-top:8px"></div>
@@ -548,7 +553,7 @@ function loadOv(){api('/api/overview').then(function(j){OV=j;var h=j.hostinfo||{
  setHTML('ovTimes',kv([['Kindle 已开机',dur(h.uptime||j.uptime)],['Android 已运行',h.androidup?dur(h.androidup):'']]));
  var bat=+st.battery;donut($('dBat'),bat,isNaN(bat)?'—':bat+'%',bat<15?'var(--err)':bat<30?'var(--warn)':'var(--ok)');
  var ssid='';(j.wifiList||'').split('\n').forEach(function(l){if(l.charAt(0)==='*')ssid=l.slice(1)});
- setHTML('ovNet',kv([['电量',isNaN(bat)?'—':bat+'%'+(st.charging==='1'?'（充电中）':'')],['Wi-Fi',st.wifi==='0'?'关闭':'开启'+(ssid?' · '+ssid:'')],['IP 地址',st.lanip||location.hostname],['前光',st.haslight==='1'?st.light+' / '+st.lightmax:''],['自动休眠',st.hassleeptime==='1'&&st.sleep?Math.round(st.sleep/60)+' 分钟':'']]));
+ setHTML('ovNet',kv([['电量',isNaN(bat)?'—':bat+'%'+(st.charging==='1'?'（充电中）':'')],['Wi-Fi',st.wifi==='0'?'已关闭':'开启'+(ssid?' · '+ssid:'')],['IP 地址',st.lanip||location.hostname],['前光',st.haslight==='1'?st.light+' / '+st.lightmax:''],['自动休眠',st.hassleeptime==='1'&&st.sleep?Math.round(st.sleep/60)+' 分钟':'']]));
  var mt=m.MemTotal||0,ma=m.MemAvailable||0,su=(m.SwapTotal||0)-(m.SwapFree||0);donut($('dMem'),pct(mt-ma,mt));
  setHTML('lgMem','<span class="t">已用 '+fmtK(mt-ma)+'</span><span class="sub">共 '+fmtK(mt)+' · 可用 '+fmtK(ma)+'</span>'+(m.SwapTotal?'<span class="sub">交换区 '+fmtK(su)+' / '+fmtK(m.SwapTotal)+'</span>':''));
  setHTML('ovCpu','<div class="btns" style="justify-content:space-between"><span>CPU（'+j.ncpu+' 核）</span><span class="sub">'+(j.cpu!=null?j.cpu+'%':'')+' · 负载 '+esc((j.load||'').split(' ').slice(0,3).join(' '))+'</span></div>'+meter(j.cpu||0));
@@ -882,7 +887,7 @@ $('alist').onclick=function(e){var c=e.target.getAttribute('data-s');if(c){if(e.
  var b=e.target.closest('[data-a]');if(!b)return;var p=b.getAttribute('data-p'),a=APPS.filter(function(x){return x.pkg===p})[0],act=b.getAttribute('data-a');
  if(act==='open')post('/api/open',{pkg:p}).then(function(j){toast(j.ok?'已在 Kindle 上打开':(j.msg||'打不开'),j.ok?'ok':'err')});
  if(act==='more'){var r=b.getBoundingClientRect();ctxMenu(r.left-170,r.bottom+2,[
-  a.launch&&!a.self?['open','在 Kindle 上打开',function(){post('/api/open',{pkg:p}).then(function(j){toast(j.ok?'已打开':(j.msg||'失败'),j.ok?'ok':'err')})}]:null,
+  a.launch&&!a.self?['open','在 Kindle 上打开',function(){post('/api/open',{pkg:p}).then(function(j){toast(j.ok?'已在 Kindle 上打开':(j.msg||'失败'),j.ok?'ok':'err')})}]:null,
   !a.self&&!a.persistent?['stop','强行停止',function(){appStop([p])}]:null,
   ['zap','优化（预编译）',function(){post('/api/app/compile',{pkg:p}).then(function(j){toast(j.ok?'已排队优化：编好后打开会快很多':(j.msg||'失败'),j.ok?'ok':'err');loadCompile()})}],
   ['trash','清除缓存',function(){post('/api/app/clearcache',{pkg:p}).then(function(j){toast(j.ok?'缓存已清除':(j.msg||'失败'),j.ok?'ok':'err');setTimeout(loadApps,800)})}],
@@ -943,7 +948,7 @@ function renderLog(){var pre=$('logText'),atBottom=pre.scrollHeight-pre.scrollTo
 
 /* =================================================================== SSH */
 function sshRender(j){var on=j.running==='1';
- setHTML('sshBadge',j.ok===false&&!j.running?chip('err','',j.msg||'失败'):on?chip('warn','','运行中'):chip('','','关闭'));
+ setHTML('sshBadge',j.ok===false&&!j.running?chip('err','',j.msg||'失败'):on?chip('warn','','运行中'):chip('','','已关闭'));
  var s='<dl class="kv">'+kv([['地址',j.ip?j.ip+' : '+(j.port||2222):'（没有 Wi-Fi 地址）'],['连接命令',on&&j.ip?'<code>ssh -p '+esc(j.port||2222)+' root@'+esc(j.ip)+'</code> <button class="btn sm ghost" data-copy="ssh -p '+esc(j.port||2222)+' root@'+esc(j.ip)+'">'+svg('copy')+'</button>':'',1],
   ['主机密钥',j.hostkeytype?esc(j.hostkeytype)+(j.fingerprint?'<br><code>'+esc(j.fingerprint)+'</code>':''):'（第一次打开时在 Kindle 上生成）',1],['诊断包',j.script==='1'?chip('ok','check','已在 Kindle 上'):chip('err','x','没找到 documents/VeraDroid-SSH'),1],['最近一条记录',j.last||'']])+'</dl>';
  if(j.ok===false&&j.msg)s='<div class="note err">'+esc(j.msg)+'</div>'+s;
@@ -966,7 +971,7 @@ $('sshAdd').onclick=function(){var k=$('sshKey').value.trim();if(!k){toast('先�
 $('sshKeys').onclick=function(e){var n=e.target.getAttribute('data-kdel');if(!n)return;confirmBox('删除这把公钥？','它的主人以后就不能登录了（开着的 SSH 要关掉再开才生效）。','删除',true).then(function(ok){if(ok)post('/api/ssh/keydel',{n:+n}).then(function(j){if(!j.ok)toast(j.msg||'失败','err');sshRender(j)})})};
 /* =================================================================== 无线调试（adb） */
 function adbRender(j){var on=j.running==='1',sup=j.supported!=='0',ep=j.ip?j.ip+':'+(j.port||5555):'';
- setHTML('adbBadge',!sup?chip('err','','不支持'):on?chip('warn','','开着'+(j.left?'（还有 '+j.left+' 分钟）':'')):chip('','','关闭'));
+ setHTML('adbBadge',!sup?chip('err','','不支持'):on?chip('warn','','开着'+(j.left?'（还有 '+j.left+' 分钟）':'')):chip('','','已关闭'));
  var s='<dl class="kv">'+kv([['地址',ep||'（没有 Wi-Fi 地址）'],['连接命令',on&&ep?'<code>adb connect '+esc(ep)+'</code> <button class="btn sm ghost" data-copy="adb connect '+esc(ep)+'">'+svg('copy')+'</button>':'',1],
   ['传文件示例',on&&ep?'<code>adb -s '+esc(ep)+' push 书.epub /sdcard/Books/</code>':'',1]])+'</dl>';
  if(!sup)s='<div class="note err">这台 Kindle 的内核没有 IPv6，Android 7.1 的 adb 在它上面开不了无线调试。请用这个网页的“文件”或 USB 管理文件。</div>'+s;
@@ -1017,6 +1022,10 @@ function shot(){var b=$('shotBtn');b.disabled=true;b.innerHTML='<span class="spi
   var a=$('shotSave');a.href=shotURL;a.hidden=false;a.download='kindle-'+date(Date.now()).replace(/[^0-9]/g,'')+'.png';b.disabled=false;b.textContent='重新截屏'}).catch(function(e){b.disabled=false;b.textContent='截取当前屏幕';if(e.message!=='login')toast(e.message,'err')})}
 $('shotBtn').onclick=shot;$('shotAuto').onchange=function(){if(this.checked){shot();every('shot',10000,shot)}else{clearInterval(timers.shot);delete timers.shot}};
 $('clearBtn').onclick=function(){post('/api/sys/refresh').then(function(){toast('已整屏刷新','ok');if($('shotAuto').checked)setTimeout(shot,1500)})};
+function pageTurn(next){var b=$(next?'pgNext':'pgPrev');b.classList.add('pending');post('/api/sys/page',{dir:next?'next':'prev'}).then(function(j){b.classList.remove('pending');if(!j.ok)toast(j.msg||'失败','err');else if($('pgShot').checked)setTimeout(shot,1200)}).catch(function(e){b.classList.remove('pending');toast(e.message,'err')})}
+$('pgPrev').onclick=function(){pageTurn(false)};$('pgNext').onclick=function(){pageTurn(true)};
+document.addEventListener('keydown',function(e){var s=$('s-sys');if(!s||s.hidden)return;var t=e.target&&e.target.tagName;if(t==='INPUT'||t==='TEXTAREA'||t==='SELECT')return;
+ if(e.key==='ArrowRight'||e.key==='PageDown'||e.key===' '){e.preventDefault();pageTurn(true)}else if(e.key==='ArrowLeft'||e.key==='PageUp'){e.preventDefault();pageTurn(false)}});
 $('clipBtn').onclick=function(){var t=$('clip').value;if(!t)return;post('/api/sys/clipboard',{text:t}).then(function(j){toast(j.ok?'已发送到 Kindle 的剪贴板':(j.msg||'失败'),j.ok?'ok':'err');if(j.ok)$('clip').value=''})};
 function verNewer(a,b){var x=String(a||'').split('.'),y=String(b||'').split('.'),n=Math.max(x.length,y.length);for(var i=0;i<n;i++){var p=parseInt(x[i],10)||0,q=parseInt(y[i],10)||0;if(p!==q)return p>q}return false}
 $('updBtn').onclick=function(){$('updInfo').innerHTML='<span class="spin"></span> 正在查询…';api('/api/sys/update').then(function(j){var s=[];
@@ -1205,7 +1214,7 @@ function stoApply(){var v=+stoMb,img=sN('image'),min=sN('min'),max=sN('max');
  var h=stoHint(v);if(h[0]==='err'||Math.abs(v-img)<16){toast(h[1],'err');return}
  var online=v>img&&STO['st.online']==='1';
  var body=online?'把 Android 存储从 <b>'+mb(img)+'</b> 扩大到 <b>'+mb(v)+'</b>。<br>在线完成，不用重启 Android，几秒到一分钟（FAT 上可能更久）。'
-  :'把 Android 存储从 <b>'+mb(img)+'</b> '+(v>img?'扩大到':'缩小到')+' <b>'+mb(v)+'</b>。<br><br>Android 会<b>关闭</b>，屏幕上显示进度，完成后自动重新启动（约几分钟）。正在运行的应用会被关掉，这个网页也会断线。期间请不要关机或重启 Kindle；电量低时请先充电。书和应用数据不受影响。';
+  :'把 Android 存储从 <b>'+mb(img)+'</b> '+(v>img?'扩大到':'缩小到')+' <b>'+mb(v)+'</b>。<br><br>Android 会<b>先关闭</b>，屏幕上显示进度，完成后自动重新启动（约几分钟）。正在运行的应用会被关掉，这个网页也会断线。期间请不要关机或重启 Kindle；电量低时请先充电。书和应用数据不受影响。';
  confirmBox('调整存储空间？',body,'调整').then(function(ok){if(!ok)return;
   stoBusy=true;renderStorage();var done=toastWait(online?'正在扩大…（最长十几分钟，请别关页面）':'正在请求调整…');
   post('/api/sys/storage/resize',{mb:v}).then(function(j){done();stoBusy=false;

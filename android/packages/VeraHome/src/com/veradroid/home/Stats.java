@@ -261,6 +261,11 @@ final class Stats {
 
     private static int[] readBattery(Context c) {
         int pct = -1; int charging = 0;
+        // 先用 Kindle 自己的电量和充电状态（和面板、Kindle 桌面一样）：#246 KV 没在充电，安卓却当作在充电，这页一直写“正在充电”
+        try {
+            int[] hb = HostLink.hostBattery();
+            if (hb != null) return hb;
+        } catch (Throwable ignored) { }
         try {
             BatteryManager bm = (BatteryManager) c.getSystemService(Context.BATTERY_SERVICE);
             if (bm != null) {
@@ -333,6 +338,73 @@ final class Stats {
             charging ? "正在充电 · 耗电统计暂停" : "使用中",
             drain, rate
         };
+    }
+
+    // ------------------------------------------------------------------ 待机耗电体检（功能清单 R4）
+
+    /**
+     * 宿主的电量记录（/dev/kfb/battery.log，每行“秒 电量 充电0/1 状态 run|frozen|saver”，最多每 10 分钟一行）按状态分开算过去 24 小时：
+     * 在 Android 里 / 回到 Kindle（Android 冻结）/ 休眠或屏保。两行相隔超过 25 分钟说明中间在休眠（那时宿主不记），算进“休眠 / 屏保”。
+     * 充电的段、电量回升的段不算。
+     */
+    static String[] batteryAudit(Context c) {
+        java.util.ArrayList<long[]> rows = new java.util.ArrayList<long[]>();
+        java.io.BufferedReader r = null;
+        try {
+            r = new java.io.BufferedReader(new java.io.FileReader(HostLink.KFB + "battery.log"));
+            String ln;
+            while ((ln = r.readLine()) != null) {
+                String[] f = ln.trim().split("\\s+");
+                if (f.length < 4) continue;
+                try {
+                    int st = "run".equals(f[3]) ? 0 : "frozen".equals(f[3]) ? 1 : 2;
+                    rows.add(new long[] { Long.parseLong(f[0]), Integer.parseInt(f[1]), Integer.parseInt(f[2]), st });
+                } catch (NumberFormatException ignored) { }
+            }
+        } catch (Exception e) {
+            return new String[] { "还没有记录（VeraDroid 运行一段时间后才有）" };
+        } finally { if (r != null) try { r.close(); } catch (Exception ignored) { } }
+        long now = System.currentTimeMillis() / 1000, from = now - 86400;
+        int[] drop = new int[3]; long[] secs = new long[3];
+        for (int i = 1; i < rows.size(); i++) {
+            long[] a = rows.get(i - 1), b = rows.get(i);
+            if (b[0] < from || a[0] < from - 3600) continue;
+            if (a[2] == 1 || b[2] == 1) continue;              // 充电
+            long dt = b[0] - a[0];
+            int dp = (int) (a[1] - b[1]);
+            if (dt <= 0 || dt > 3 * 86400 || dp < 0) continue;  // 时间回拨 / 电量回升（换了电池、校准）
+            int st = dt > 1500 ? 2 : (int) a[3];
+            drop[st] += dp; secs[st] += dt;
+        }
+        String[] names = { "在 Android 里", "回到 Kindle（Android 冻结）", "休眠 / 屏保" };
+        java.util.ArrayList<String> out = new java.util.ArrayList<String>();
+        boolean any = false;
+        for (int k = 0; k < 3; k++) {
+            if (secs[k] < 600) continue;
+            any = true;
+            String t = names[k] + "：" + dur(secs[k]) + "，掉了 " + drop[k] + "%";
+            if (secs[k] >= 3600) t += "，约 " + String.format(Locale.US, "%.1f", drop[k] * 3600.0 / secs[k]) + "% / 小时";
+            out.add(t);
+        }
+        if (!any) return new String[] { "过去 24 小时没有不插电的记录" };
+        double sleepRate = secs[2] >= 7200 ? drop[2] * 3600.0 / secs[2] : 0;
+        double frozenRate = secs[1] >= 7200 ? drop[1] * 3600.0 / secs[1] : 0;
+        double runRate = secs[0] >= 3600 ? drop[0] * 3600.0 / secs[0] : 0;
+        // 休眠 / 回到 Kindle 时 Android 是冻住的，应用动不了：那两段耗电高只能是 Wi-Fi 或 Kindle 自己
+        if (sleepRate > 1.0)
+            out.add("注意：休眠时耗电偏高（正常每小时不到 0.5%）。休眠时 Android 是冻住的，多半是 Wi-Fi 没断或 Kindle 自己在后台同步：可以休眠前在下拉面板关掉 Wi-Fi，或在 Kindle 设置里打开飞行模式");
+        else if (secs[2] >= 7200)
+            out.add("休眠时耗电正常");
+        if (frozenRate > 1.5)
+            out.add("注意：回到 Kindle 时耗电偏高：Android 这时是冻住的，多半是 Kindle 自己在同步、索引书库，或者 Wi-Fi 一直开着");
+        if (runRate > 5.0)
+            out.add("注意：在 Android 里耗电偏快：屏幕光开得高、或者有应用在后台联网。可以调低屏幕光，或在应用的长按菜单里把不需要后台的应用设为“保持后台：关”");
+        return out.toArray(new String[0]);
+    }
+
+    private static String dur(long s) {
+        long h = s / 3600, m = (s % 3600) / 60;
+        return h > 0 ? h + " 小时" + (m > 0 ? " " + m + " 分" : "") : m + " 分钟";
     }
 
     // ------------------------------------------------------------------ reading ledger

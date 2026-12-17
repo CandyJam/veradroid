@@ -30,10 +30,43 @@ touch_setup() {
     t "pt keys=${KFB_KEYS:-none}"
 }
 
+# 回到 Android 前把 fb0/rotate 恢复成开 Android 时用的值（$W/fb0.rotate.run，display_start 记下）：Kindle 原系统横屏是 1 / 3、
+# 自动旋转可能翻到 2，留着会让显示和触摸错位（#396 #397）。没有记录（旧版本开的）时只按老规矩处理 2 -> 0（KPW4 / Voyage 竖屏就是 3）
+fb_rot_fix() {
+    [ -w /sys/class/graphics/fb0/rotate ] || return 0
+    _rc=$(tr -dc '0-9' < /sys/class/graphics/fb0/rotate 2>/dev/null)
+    [ -n "$_rc" ] || return 0
+    if [ -f $W/fb0.rotate.run ]; then _rw=$(tr -dc '0-9' < $W/fb0.rotate.run 2>/dev/null); else [ "$_rc" = 2 ] || return 0; _rw=0; fi
+    _rw=${_rw:-0}
+    [ "$_rc" = "$_rw" ] && return 0
+    echo "$_rw" > /sys/class/graphics/fb0/rotate 2>/dev/null && t "${1:-display}: reset fb0/rotate $_rc -> $_rw"
+    return 0
+}
 display_prepare() {
     rm -rf $X; mkdir -p $X/ctl
     if [ -x "$FBINK" ]; then
         eval "$($FBINK -e 2>/dev/null)"
+        # Kindle 原系统停在横屏（fb0/rotate 1 / 3，#396 #397 KT6）：算 $X/info 之前先转回竖屏，Android 不能按横屏尺寸开。
+        # 竖屏是几因机型而异（KPW4 / Voyage 是 3），所以依次试 3、0，用 FBInk 重读尺寸确认真的竖了；都不行就放回原值
+        if [ -n "${viewWidth:-}" ] && [ -n "${viewHeight:-}" ] && [ "$viewWidth" -gt "$viewHeight" ] 2>/dev/null && [ -w /sys/class/graphics/fb0/rotate ]; then
+            _fbr_orig=$(cat /sys/class/graphics/fb0/rotate 2>/dev/null | tr -dc '0-9')
+            [ -n "$_fbr_orig" ] && [ ! -f "$W/fb0.rotate.orig" ] && printf '%s\n' "$_fbr_orig" > "$W/fb0.rotate.orig"
+            _fbr_ok=0
+            for _fbr_try in 3 0 1; do
+                [ "$_fbr_try" = "$_fbr_orig" ] && continue
+                echo "$_fbr_try" > /sys/class/graphics/fb0/rotate 2>/dev/null || continue
+                eval "$($FBINK -e 2>/dev/null)"
+                if [ -n "${viewWidth:-}" ] && [ -n "${viewHeight:-}" ] && [ "$viewHeight" -gt "$viewWidth" ] 2>/dev/null; then
+                    t "display: reset landscape fb0/rotate ${_fbr_orig:-?} -> $_fbr_try (${viewWidth}x${viewHeight})"
+                    _fbr_ok=1
+                    break
+                fi
+            done
+            if [ "$_fbr_ok" != 1 ] && [ -n "$_fbr_orig" ]; then
+                echo "$_fbr_orig" > /sys/class/graphics/fb0/rotate 2>/dev/null || true
+                eval "$($FBINK -e 2>/dev/null)"
+            fi
+        fi
         viewVisWidth=${viewWidth}
     else
         # No FBInk (some jailbreak packages omit it): read the real framebuffer.
@@ -118,7 +151,9 @@ hwc_prepare() {
     case "${KFB_DIM:-20}" in off) echo -1 > $X/hwc.dim ;; ''|*[!0-9]*) echo 51 > $X/hwc.dim ;;
         *) d=${KFB_DIM}; [ "$d" -gt 100 ] && d=100; echo $((d * 255 / 100)) > $X/hwc.dim ;; esac
     # framework 项目（docs/framework-project.md）：只有 project/framework 分支的镜像认这些开关文件，老镜像看不见它们
-    if [ "$KFB_HWC" = 1 ] && [ "${KFB_ONEPAGE:-0}" = 1 ]; then touch $X/onepage; else rm -f $X/onepage; fi
+    # 单页只在 hwcomposer.kindle 真的在用时开：没有它时 SurfaceFlinger 的软件 GLES 直接画进显示桥正在读的那一页，读到画了一半
+    # 的帧就是三角形 / 斜线花屏（2026-12-12，Mini 的系统镜像没有这个模块）。有它时两边由 fb.lock 同步（android/hwcomposer）。
+    if [ "$KFB_HWC" = 1 ] && [ "${KFB_ONEPAGE:-0}" = 1 ] && [ ! -e $X/hwc.off ]; then touch $X/onepage; else rm -f $X/onepage; fi
     if [ "${KFB_RGB565:-0}" = 1 ]; then touch $X/rgb565; else rm -f $X/rgb565; fi
     if y8_enabled; then touch $X/y8; else rm -f $X/y8; fi
     if [ "${VD_AUDIO:-1}" = 0 ]; then touch $X/noaudio; else rm -f $X/noaudio; fi
@@ -155,6 +190,7 @@ display_start() {
             fi
         fi
     fi
+    [ -r /sys/class/graphics/fb0/rotate ] && tr -dc '0-9' < /sys/class/graphics/fb0/rotate > $W/fb0.rotate.run 2>/dev/null || true
     epd_pd=-1; case "$KFB_PWRDOWN" in ""|*[!0-9]*) ;; *) epd_pd=$KFB_PWRDOWN ;; esac   # 面板掉电延时，没设 / off = 不碰
     : > $W/epd.log   # 追加方式打开：watchdog 的 log_cap 截短它时，显示桥接着写在新的末尾（不会留下空洞）
     _epd_rt=${EPD_RT:-10}
@@ -868,6 +904,8 @@ run_in_ns() {
             mount -t tmpfs -o ro,size=4k tmpfs "$_bp" 2>/dev/null || true
         fi
     done
+    # 电量镜像：安卓看到的电量 / 充电和 Kindle 桌面、面板一样（status.sh batmirror_setup，#246 #263）
+    type batmirror_setup >/dev/null 2>&1 && batmirror_setup "$R"
     # BatteryStatsService 的 KernelWakelockReader 每隔几分钟读 /proc/wakelocks 或 /d/wakeup_sources（/d -> /sys/kernel/debug）；
     # 文件不存在会触发 KernelWakelockReader Slog.wtf，0 字节空文件又会触发 BatteryStatsImpl "All kernel wakelocks had time of zero / were set stale"
     # Slog.wtf（用户诊断 实证：dropbox 积压百余份 wtf）。先 rw 挂载 tmpfs 写入表头+1 条静态占位记录再 remount ro（busybox mount 不支持 ro->remount,rw），双路彻底静音且保持宿主 debugfs 隔离。

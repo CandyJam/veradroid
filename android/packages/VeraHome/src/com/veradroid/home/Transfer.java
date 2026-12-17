@@ -19,11 +19,13 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.BufferedInputStream;
+import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
@@ -487,6 +489,20 @@ final class Transfer {
             json(out, 200, uninstall(b.optString("pkg")));
             return;
         }
+        // 阅读进度同步（docs/progress-sync.md）：手机 / 电脑工具经 Wi-Fi 读 progress.json、往 inbox 放进度
+        if (r.method.equals("GET") && r.path.equals("/api/sync/progress")) {
+            send(out, 200, "application/json; charset=utf-8", ProgressSync.progressBytes(), null);
+            return;
+        }
+        if (r.method.equals("POST") && r.path.equals("/api/sync/inbox")) {
+            try {
+                int n = ProgressSync.putInbox(new String(body(r, in, 262144), "UTF-8"));
+                json(out, 200, obj("ok", true).put("count", n));
+            } catch (Exception e) {
+                json(out, 400, obj("ok", false).put("error", "进度格式不对"));
+            }
+            return;
+        }
         if (r.method.equals("POST") && r.path.equals("/api/link")) {
             JSONObject b = new JSONObject(new String(body(r, in, 8192), "UTF-8"));
             json(out, 200, importLink(b.optString("url"), b.optString("to", "books")));
@@ -497,16 +513,58 @@ final class Transfer {
 
     private byte[] pageBytes;
 
+    private String pageLang;   // pageBytes 是按哪种语言拼的（docs/i18n.md：中文模式原样发 web.html）
+
     private synchronized byte[] page() throws IOException {
-        if (pageBytes == null) {
-            InputStream in = ctx.getAssets().open("web.html");
-            ByteArrayOutputStream bo = new ByteArrayOutputStream();
-            byte[] b = new byte[8192]; int n;
-            while ((n = in.read(b)) > 0) bo.write(b, 0, n);
-            in.close();
-            pageBytes = bo.toByteArray();
+        String l = L.lang();
+        if (pageBytes == null || !l.equals(pageLang)) {
+            byte[] raw = asset("web.html");
+            pageBytes = "zh".equals(l) ? raw : localize(new String(raw, "UTF-8"), l).getBytes("UTF-8");
+            pageLang = l;
         }
         return pageBytes;
+    }
+
+    private byte[] asset(String name) throws IOException {
+        InputStream in = ctx.getAssets().open(name);
+        ByteArrayOutputStream bo = new ByteArrayOutputStream();
+        byte[] b = new byte[8192]; int n;
+        while ((n = in.read(b)) > 0) bo.write(b, 0, n);
+        in.close();
+        return bo.toByteArray();
+    }
+
+    /** 非中文：<html lang> 改掉，<head> 里插词条表（assets/i18n/web.<lang>.txt，日文缺的用英文）和 i18n/web-i18n.js。 */
+    private String localize(String html, String l) {
+        JSONObject t = new JSONObject();
+        try {
+            readWebTable("en", t);
+            if (!"en".equals(l)) readWebTable(l, t);
+            String js = new String(asset("i18n/web-i18n.js"), "UTF-8");
+            String head = "<script>window.VD_I18N=" + t.toString() + ";</script>\n<script>" + js + "</script>\n";
+            html = html.replaceFirst("<html lang=\"zh-CN\">", "<html lang=\"" + l + "\">");
+            int i = html.indexOf("<head>");
+            if (i >= 0) html = html.substring(0, i + 6) + "\n" + head + html.substring(i + 6);
+        } catch (Exception e) {
+            android.util.Log.w("VeraTransfer", "web.html i18n: " + e);
+        }
+        return html;
+    }
+
+    private void readWebTable(String l, JSONObject into) throws Exception {
+        BufferedReader r;
+        try {
+            r = new BufferedReader(new InputStreamReader(ctx.getAssets().open("i18n/web." + l + ".txt"), "UTF-8"));
+        } catch (IOException e) {
+            return;
+        }
+        String line;
+        while ((line = r.readLine()) != null) {
+            int tab = line.indexOf('\t');
+            if (tab <= 0 || line.startsWith("#")) continue;
+            into.put(I18nTable.unescape(line.substring(0, tab)), I18nTable.unescape(line.substring(tab + 1)));
+        }
+        r.close();
     }
 
     // ------------------------------------------------------------------ api

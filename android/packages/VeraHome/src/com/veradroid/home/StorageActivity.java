@@ -100,10 +100,11 @@ public class StorageActivity extends Activity {
         list.removeAllViews();
         targetView = null; applyBtn = null; hintView = null;
         if ("shared".equals(st.get("st.mode"))) {
-            line("与 Kindle 共用空间，无需调整", 22, true);
+            if (!Blocks.on(this)) line("与 Kindle 共用空间，无需调整", 22, true);
             bar("Kindle 存储", n("kindle_total") - n("kindle_free"), n("kindle_total"),
                 "剩余 " + size(n("kindle_free")) + " / 共 " + size(n("kindle_total")));
-            line("这台机器上 Android 直接用 Kindle 的剩余空间：书和应用占多少就用多少，删掉就还回去。", 16, false);
+            if (Blocks.on(this)) line("和 Kindle 共用空间，不用调整。书和应用占多少用多少，删掉就还回去。", 14, false);
+            else line("这台机器上 Android 直接用 Kindle 的剩余空间：书和应用占多少就用多少，删掉就还回去。", 16, false);
             return;
         }
         if (!"image".equals(st.get("st.mode"))) { line("读不到存储信息。", 18, false); return; }
@@ -112,7 +113,7 @@ public class StorageActivity extends Activity {
             "已用 " + size(n("used")) + "，剩余 " + size(n("free")) + " / 共 " + size(image));
         bar("Kindle 这边", Math.max(0, n("kindle_total") - n("kindle_free")), Math.max(1, n("kindle_total")),
             "剩余 " + size(n("kindle_free")) + " / 共 " + size(n("kindle_total")));
-        list.addView(Ui.rule(this, 2, Color.BLACK));
+        if (!Blocks.on(this)) list.addView(Ui.rule(this, 2, Color.BLACK));   // 方块风格的小节标题自带下划线，上面不再多一条
 
         if ("1".equals(st.get("st.busy"))) {
             line("正在调整，请稍候…", 18, true);
@@ -174,13 +175,12 @@ public class StorageActivity extends Activity {
         ar.setPadding(0, dp(10), 0, dp(10));
         LinearLayout col = new LinearLayout(this);
         col.setOrientation(LinearLayout.VERTICAL);
-        col.addView(Ui.text(this, "快满时自动扩大", 20, true));
+        col.addView(Ui.text(this, "快满时自动扩大", 16, true));
         col.addView(Ui.text(this, "剩余不到 200 MB、Kindle 还有地方时，每次扩大 512 MB。", 14, false));
         ar.addView(col, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        ar.addView(Ui.button(this, auto ? "开" : "关", 16, auto, new View.OnClickListener() {
-            @Override public void onClick(View v) {
-                v.setEnabled(false);
-                HostLink.cmd("storage auto " + (auto ? "off" : "on"));
+        ar.addView(Ui.switchView(this, auto, new Icons.Toggle.Listener() {
+            @Override public void onToggle(boolean on) {
+                HostLink.cmd("storage auto " + (on ? "on" : "off"));
                 handler.removeCallbacksAndMessages(null);
                 handler.postDelayed(new Runnable() { @Override public void run() { if (!isFinishing()) ask(); } }, 350);
             }
@@ -227,7 +227,7 @@ public class StorageActivity extends Activity {
         mediaBox.removeAllViews();
         if (!"1".equals(md.get("m.applicable"))) return;     // 没有镜像 / 不是 vfat：这台机器不需要
         final int imgFree = mn("imgfree");
-        mediaBox.addView(Ui.rule(this, 2, Color.BLACK));
+        if (!Blocks.on(this)) mediaBox.addView(Ui.rule(this, 2, Color.BLACK));
         mediaBox.addView(Blocks.sectionTitle(this, "书和媒体放在 Kindle 空间", 20));
         mediaLine("把书、下载、视频、音乐、图片放在 Kindle 的大空间里，不占上面这块 Android 存储（它最大只有 4 GB）。"
             + "用数据线连电脑时，在 Kindle 盘的 VeraDroid-Media 文件夹里能直接看到、拷贝这些文件。"
@@ -346,7 +346,7 @@ public class StorageActivity extends Activity {
     private void pick(int v, int min, int max, int image) {
         target = Math.max(min, Math.min(max, v));
         if (targetView == null) return;
-        targetView.setText(size(target) + (target == image ? "（现在）" : ""));
+        targetView.setText(L.t(size(target) + (target == image ? "（现在）" : "")));
         boolean change = Math.abs(target - image) >= 16;
         applyBtn.setVisibility(change ? View.VISIBLE : View.INVISIBLE);   // 纯黑白：不画灰色的“不可用”按钮
         String hint;
@@ -435,6 +435,28 @@ public class StorageActivity extends Activity {
     }
 
     private void bar(String name, int used, int total, String detail) {
+        if (Blocks.on(this)) {   // 第十六轮：小标签 + 宋体大字“剩余多少” + 方块条，不再是粗体标题和一行小字挤在一起
+            TextView h = Ui.text(this, name, 13, false);
+            Blocks.label(h);
+            h.setPadding(0, dp(18), 0, dp(6));
+            list.addView(h);
+            LinearLayout big = new LinearLayout(this);
+            big.setGravity(Gravity.BOTTOM);
+            TextView num = Ui.text(this, size(Math.max(0, total - used)), 40, false);
+            Fonts.title(num);
+            big.addView(num);
+            TextView of = Ui.text(this, "  可用 · 共 " + size(total), 15, false);
+            of.setPadding(0, 0, 0, dp(7));
+            big.addView(of);
+            list.addView(big);
+            Blocks.BlockBar bb = new Blocks.BlockBar(this, 20);
+            bb.setMax(Math.max(1, total));
+            bb.setValue(Math.max(0, used));
+            LinearLayout.LayoutParams lp = Blocks.match();
+            lp.topMargin = dp(10); lp.bottomMargin = dp(8);
+            list.addView(bb, lp);
+            return;
+        }
         TextView h = Ui.text(this, name, 18, true);
         h.setPadding(0, dp(10), 0, dp(4));
         list.addView(h);

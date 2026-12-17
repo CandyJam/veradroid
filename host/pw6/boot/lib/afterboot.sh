@@ -343,6 +343,14 @@ after_boot() {
         sleep $w
     done
     t "after_boot: boot completed"
+    type kvocab_sync >/dev/null 2>&1 && { kvocab_sync & }
+    # 电源键进不了屏保（#343 #346 #347）：安装、编译、诊断 SSH 都没在用防休眠，preventScreenSaver 却还是 1——以前某次安装没改回来，
+    # 老机型的安装器又把读到的 1 当成“原值”在结束时写回去，一代代传下来。开机完成时改回 0（不是我们在用就不该是 1）
+    if [ "$(vd_timeout 5 lipc-get-prop com.lab126.powerd preventScreenSaver 2>/dev/null)" = 1 ] && [ ! -d /mnt/base-us/veradroid/state/install.lock ] \
+       && [ ! -f $W/compile.pss ] && [ ! -f /var/tmp/veradroid-ssh/keep-awake ]; then
+        vd_timeout 5 lipc-set-prop -i com.lab126.powerd preventScreenSaver 0 >/dev/null 2>&1 \
+            && t "power: preventScreenSaver was left at 1 (the power button could not put the Kindle to sleep): set back to 0"
+    fi
     # Kernel VM/IO boost: single-page ZRAM swap-in (eliminates 8-page swap stall) + 512KB sequential read-ahead
     [ -w /proc/sys/vm/page-cluster ] && echo 0 > /proc/sys/vm/page-cluster 2>/dev/null || true
     # <700 MB (PW4 / KO3 / KT5 / PW5 512 MB ...): 512 KB readahead on every fault of a 67 MB WeRead dex/odex reads hundreds of MB through
@@ -377,6 +385,7 @@ after_boot() {
     # 审计 r108 #12：这个版本开过机了。reclaim.sh 只在这之后一天才清更新留下的回退副本（rootfs.bak / host.bak）；
     # 只在 boot-ok 不比 version 新时重写，所以它的时间就是“更新以后第一次成功开机”
     if [ ! -f $VD/state/boot-ok ] || [ ! $VD/state/boot-ok -nt $SYS/version ]; then mkdir -p $VD/state 2>/dev/null; : > $VD/state/boot-ok 2>/dev/null; fi
+    type vd_rollback_publish >/dev/null 2>&1 && vd_rollback_publish   # 设置里“回到上一版”能不能点（ctl/rollback.avail）
     # 开机直启三层防变砖：Android 正常开机完成后清零失败计数
     if [ -f "$VD/state/boot-fail-count" ]; then
         printf '0\n' > "$VD/state/boot-fail-count" 2>/dev/null || true
@@ -401,6 +410,9 @@ after_boot() {
     if [ -n "$AB_ONCE" ]; then
         # AOSP crash dialogs (e.g. a transient media provider restart) cover the e-ink UI.
         adb_sh 'settings put global hide_error_dialogs 1; settings put global show_first_crash_dialog 0; settings put global show_restart_in_crash_dialog 0' >/dev/null 2>&1
+        # 充电提示音（#352）：带无线充电的机型（PW5 / PW6 签名版、Colorsoft）一开始无线充电，Android 就去放“无线充电”的提示音，
+        # 放不出来（没有可用的音频输出）MediaPlayer 抛异常，system_server 当场崩掉 -> 整屏黑掉、要按电源键才回来。关掉充电提示音
+        adb_sh 'settings put global charging_sounds_enabled 0' >/dev/null 2>&1
         # 系统里没有开机向导（Provision）：不标记“已完成设置”时 HOME 键被忽略（user setup is in progress）、快捷设置受限
         adb_sh 'settings put global device_provisioned 1; settings put secure user_setup_complete 1' >/dev/null 2>&1
         # 允许“未知来源”：系统里没有“设置”应用，这个开关用户打不开。关着时 Android 里的一切安装（应用自己的更新、浏览器
@@ -421,6 +433,7 @@ after_boot() {
             && t "low-ram: zero animation scales applied (first boot)" || true
     fi
     slim_after_boot
+    media_svc         # 应用用 MediaPlayer 不会卡死（#295）
     weread_xlog_tmpfs
     lmk_tune          # 运行时参数，不持久：每次开机都要做
     type boot_block_apply >/dev/null 2>&1 && ! ab_stopping && ( boot_block_apply ) </dev/null >>$LOG 2>&1 &      # 第三方应用的开机自启（memkeep.sh，BOOT_BLOCK）

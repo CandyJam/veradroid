@@ -83,7 +83,7 @@ wa_trusted() { [ -n "${CMD_TOK:-}" ] && printf '\n%s %s\n' "$CMD_TOK" "$*" > $X/
 # "fifo": VeraHome's way to send the verbs the FIFO now refuses from other apps (cmd.sh gate): the whole line is the data line of the request.
 wa_fifo() { # 一整行命令
     [ -n "$1" ] || return 1
-    case "${1%% *}" in reclaim|appset|compile|dns|localupdate|storage|directboot) wa_trusted "$1" ;; *) t "wa fifo: '${1%% *}' is not a gated verb"; return 1 ;; esac
+    case "${1%% *}" in reclaim|appset|compile|dns|localupdate|storage|directboot|rollback) wa_trusted "$1" ;; *) t "wa fifo: '${1%% *}' is not a gated verb"; return 1 ;; esac
 }
 
 # 原子写 $X/ctl/apkinst.status（不依赖外部 progress.sh/vp_kvw，PID 临时文件防并发覆盖）
@@ -242,7 +242,7 @@ wa_do() { # 编号 uid 动词 参数 数据
     # 书和媒体放在 Kindle 空间（media.sh）：开关会在下次启动时搬用户的文件，只认 VeraHome 来的请求（FIFO 谁都能写），info 也走这里
     media)    wa_trusted media "$arg" ;;
     uninstallapp) case "$arg" in ''|*[!A-Za-z0-9._]*) ;; *) wa_trusted uninstallapp "$arg" ;; esac ;;
-    saverdel) { type saver_delete >/dev/null 2>&1 && saver_delete "$arg" || echo "error=unknown"; } | wa_put "$n" "$u" ;;   # 屏保页删 veradroid/screensaver 里的图（saver.sh saver_delete）
+    saverdel) { type saver_delete >/dev/null 2>&1 && saver_delete "${data:-$arg}" || echo "error=unknown"; } | wa_put "$n" "$u" ;;   # 文件名在第二行（第一行只留 ASCII，中文名会被滤掉成 “.jpg”，#218-6）   # 屏保页删 veradroid/screensaver 里的图（saver.sh saver_delete）
     ctlack)   type ctl_ack >/dev/null 2>&1 && ctl_ack "$arg" wa ;;   # 桌面看完的 ctl 文件（cmd.sh ctl_ack）；不写结果
     *) wa_log "wa: unknown request '$verb'"; echo "error=unknown" | wa_put "$n" "$u" ;;
     esac
@@ -410,11 +410,18 @@ wa_shot() { # 编号 uid
     elif [ "$bpp" = 32 ] && [ -n "$stride" ] && [ -n "$xres" ] && [ -n "$yres" ] && [ $((xres * 4)) -le "$stride" ] 2>/dev/null; then
         # 彩色屏（Colorsoft）：32 位 BGRA
         { echo "fb32 $xres $yres $stride"; dd if=/dev/fb0 bs=$stride skip=${pany:-0} count=$yres 2>/dev/null; } > "$o.tmp"
-    else
+    fi
+    # 直接读帧缓冲没拿到（读不到 sysfs、dd 失败、帧缓冲格式不认识）：再让 Android 自己 screencap 一张（#318 KV 截图失败）
+    if [ ! -s "$o.tmp" ]; then
+        rm -f "$o.tmp"
         $(vd_in) /system/bin/screencap -p /dev/kfb/wa/$1.tmp >/dev/null 2>&1
     fi
     if [ -s "$o.tmp" ]; then chown "$2" "$o.tmp" && chmod 400 "$o.tmp" && mv -f "$o.tmp" "$o.out"
-    else rm -f "$o.tmp"; echo "error=screenshot failed" | wa_put "$1" "$2"; fi
+    else
+        rm -f "$o.tmp"
+        wa_log "web: screenshot failed (bpp=$bpp stride=$stride pan=$pany mode=${xres}x${yres})"
+        echo "error=screenshot failed" | wa_put "$1" "$2"
+    fi
 }
 
 wa_autoupdate() { # 0|1|notify|?   （0 关闭，1 自动安装，notify 只提醒：发现新版本只写 $VD/update.available，不装）

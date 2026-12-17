@@ -17,7 +17,8 @@
 # SLIM 不是显示参数：后台瘦身（appslim.sh，停用 / 恢复应用的后台组件），不发给显示桥
 # KEEPALIVE / BGSTOP 不是显示参数：保持后台 / 离开后几分钟自动停止（memkeep.sh 读合并表 $X/appprof），不发给显示桥
 # OEC_* 不是显示桥的参数：系统镜像（feat/fw-oec，ro.vd.oec=1）里每个应用进程自己读 $X/appoec（见下面 appprof_oec_publish）
-APPPROF_RE='^KFB_(CONTRAST|DITHER|FLASH|INVERT|LIGHTF|DARKEN|MODE|SETTLE|HOLD|SMOOTH|PACE|CLEAN|REAGL_MIN|SETTLE2|SCROLLDU|IMG|SCROLLDELAY|SCROLLSTYLE|SCROLLWFM|GCN|NEWWIN|MONO|MAXDEFER|FLIPINPUT|TURNHOLD|ANIM_MODE|ANIM_DIR|ANIM_STEPS|ANIM_MIN|COLOR)=[0-9.]{1,6}$|^(KEEPALIVE|BGSTOP)=[0-9]{1,4}$|^SLIM=[01]$|^OEC_(DPI|FLING|SMOOTH|PAGEKEY|TOAST|LIGHTBAR|DLGBORDER|WBOLD|WBLACK|WFONT|WCSS)=[0-9]{1,3}$'
+# TOPGAP 不是显示桥的参数：顶部留白（这个应用在前台时用 overscan 把屏幕顶上让出一截，见下面 appprof_topgap_*）
+APPPROF_RE='^KFB_(CONTRAST|DITHER|FLASH|INVERT|LIGHTF|DARKEN|MODE|SETTLE|HOLD|SMOOTH|PACE|CLEAN|REAGL_MIN|SETTLE2|SCROLLDU|IMG|SCROLLDELAY|SCROLLSTYLE|SCROLLWFM|GCN|NEWWIN|MONO|MAXDEFER|FLIPINPUT|TURNHOLD|ANIM_MODE|ANIM_DIR|ANIM_STEPS|ANIM_MIN|COLOR)=[0-9.]{1,6}$|^(KEEPALIVE|BGSTOP)=[0-9]{1,4}$|^(SLIM|PKTAP)=[01]$|^TOPGAP=[0-9]{1,3}$|^OEC_(DPI|FLING|SMOOTH|PAGEKEY|TOAST|LIGHTBAR|DLGBORDER|WBOLD|WBLACK|WFONT|WCSS)=[0-9]{1,3}$'
 
 appprof_valid_pkg() { case "$1" in ''|*[!A-Za-z0-9._]*) return 1 ;; esac; [ ${#1} -le 200 ]; }
 
@@ -57,6 +58,7 @@ appprof_publish() {
     # 桌面“应用优化”页上宿主管的选项：每个模块写自己的一份 $X/appknobs.d/<模块>（memkeep.sh 的 mem_knobs = appknobs.d/mem，
     # 下面的 appprof_oec_publish = appknobs.d/oec），appknobs_join 拼成 $X/appknobs（格式见 VeraHome AppDisplayActivity.Knob）
     type mem_knobs >/dev/null 2>&1 && mem_knobs
+    appprof_topgap_publish
     appprof_oec_publish
 }
 
@@ -97,13 +99,15 @@ appprof_fg() {
     [ "$ap_pkg" = home ] || appprof_valid_pkg "$ap_pkg" || return 0
     type mem_fg >/dev/null 2>&1 && mem_fg "$ap_pkg"     # 后台时间 / 桌面不换出（memkeep.sh）
     # 同一个包：显示参数不动；密度照样核对一次（返回 Kindle 时换回了默认，解冻后再打开同一个应用要换回去；没变化就什么都不做）
-    [ "$ap_pkg" = "$(cat $W/appprof.pkg 2>/dev/null)" ] && { appprof_density_fg "$ap_pkg"; appprof_ack "$ap_pkg"; return 0; }
+    # 顶部留白同理（冻结前复原了，解冻后再打开同一个应用要让回去）
+    [ "$ap_pkg" = "$(cat $W/appprof.pkg 2>/dev/null)" ] && { appprof_density_fg "$ap_pkg"; appprof_topgap_fg "$ap_pkg"; appprof_ack "$ap_pkg"; return 0; }
     echo "$ap_pkg" > $W/appprof.pkg
     # 显示密度先换（应用要在画第一帧之前拿到新的配置）；和下面的显示桥参数互不相干，“same as before”也照样要看
     appprof_density_fg "$ap_pkg"
-    appprof_ack "$ap_pkg"
     ap_spec=; [ "$ap_pkg" = home ] || ap_spec=$(appprof_spec "$ap_pkg")
-    ap_new=$(appprof_lines "$ap_spec" | grep -v '^KEEPALIVE=\|^BGSTOP=\|^OEC_\|^SLIM=')
+    appprof_topgap_fg "$ap_pkg" "$ap_spec"   # 顶部留白也在应用画第一帧之前让好（没有应用设过时不 fork，见 appprof_topgap_fg）
+    appprof_ack "$ap_pkg"
+    ap_new=$(appprof_lines "$ap_spec" | grep -v '^KEEPALIVE=\|^BGSTOP=\|^OEC_\|^SLIM=\|^TOPGAP=')
     # 用户在全局里明确设过刷新模式 / 全刷周期 / 画面参数（settings.conf 里有对应键）：内置推荐（b）不能盖掉用户的全局设置！
     # 用户自己给这个应用单独存的设置（u / ub）照旧优先——但 ub 里和内置推荐一模一样的值不算用户改的：“应用优化”页保存时会把
     # 内置推荐的值一起抄进用户那一行（KPW6 诊断 2026-12-10：只改了后台和对比度，微信读书的 KFB_FLASH=10 跟着存成了“用户的”，
@@ -199,6 +203,7 @@ appprof_set() {
     ap_dpi_all0=; [ "$ap_p" = '*' ] && appprof_oec && ap_dpi_all0=$(appprof_oec_dpi_all)
     ap_slim0=; [ "$ap_p" != '*' ] && ap_slim0=$(appprof_slimval "$ap_p")
     appprof_publish
+    type gestures_write >/dev/null 2>&1 && gestures_write   # PKTAP（翻页键点屏幕两侧）在 veradroid-input 的手势配置里，立即生效
     # 后台瘦身的选择变了（appslim.sh）：后台按新的选择停用 / 恢复这个应用的组件（"*" = 全部清掉：清单里的应用都按默认再做一遍）
     if type appslim_apply >/dev/null 2>&1; then
         if [ "$ap_p" = '*' ]; then ( appslim_all appset ) </dev/null >>$LOG 2>&1 &
@@ -297,26 +302,133 @@ appprof_density_set() {
 appprof_density_fg() { appprof_density_set "$(appprof_density_want "$1")"; }
 
 # 返回 Kindle（冻结之前，显示桥已经被 ctl/sleep 挡住）：恢复默认。解冻后桌面打开 ctl/app 里的应用 / 回桌面时发 fg，按那个应用再换。
-appprof_density_reset() { [ -s $W/density.cur ] && appprof_density_set ""; return 0; }
+# 顶部留白跟着一起复原（三条机型线的 watchdog.sh do_exit 都只调这一个；解冻时 appprof_fg 同一个包的分支再让回去）
+appprof_density_reset() { [ -s $W/density.cur ] && appprof_density_set ""; appprof_topgap_reset; return 0; }
 
 # 从系统设置文件里抹掉强制密度（Android 没在跑的时候：开机前、停止后）。原子替换，保留属主 / 权限；AtomicFile 的 .bak 也一样处理
 appprof_density_scrub() {
     rm -f $W/density.cur $W/density.width $W/density.initial
     for ad_f in "$APPPROF_DENSITY_SETTINGS" "$APPPROF_DENSITY_SETTINGS.bak"; do
-        [ -f "$ad_f" ] && grep -q 'name="display_density_forced" value="[0-9]' "$ad_f" 2>/dev/null || continue
-        # 属主（system 1000:1000）一定要保留：root 的 600 文件 system_server 读不了，整个 Secure 设置会被当成空的。
-        # 老机型的 busybox 可能没有 stat：用 ls -ln；还拿不到就原地写回（同一个 inode，属主 / 权限不变）
-        ad_o=$(stat -c '%u:%g' "$ad_f" 2>/dev/null) || ad_o=; ad_m=$(stat -c '%a' "$ad_f" 2>/dev/null) || ad_m=
-        [ -n "$ad_o" ] || ad_o=$(ls -ln "$ad_f" 2>/dev/null | awk '$3 ~ /^[0-9]+$/ && $4 ~ /^[0-9]+$/ { print $3 ":" $4 }')
-        if sed 's/\(name="display_density_forced" value="\)[0-9]*"/\1"/' "$ad_f" > "$ad_f.vdtmp" && [ -s "$ad_f.vdtmp" ] &&
-           if [ -n "$ad_o" ]; then chown "$ad_o" "$ad_f.vdtmp" && chmod "${ad_m:-600}" "$ad_f.vdtmp" && mv -f "$ad_f.vdtmp" "$ad_f"
-           else cat "$ad_f.vdtmp" > "$ad_f" && rm -f "$ad_f.vdtmp"; fi; then
-            t "density: removed a saved forced density from ${ad_f##*/}"
-        else rm -f "$ad_f.vdtmp"; t "density: could not clean ${ad_f##*/}"; fi
+        appprof_xml_scrub "$ad_f" 'name="display_density_forced" value="[0-9]' 's/\(name="display_density_forced" value="\)[0-9]*"/\1"/' density "a saved forced density"
     done
+    appprof_topgap_scrub   # 顶部留白存进 display_settings.xml 的 overscanTop 也一样（开机前、停止后）
+    return 0
+}
+
+# 在 Android 没在跑的时候改它的设置文件：$1 文件，$2 要改的标志（grep 模式，没有就不动），$3 sed 表达式，$4 / $5 日志用的词。
+# 原子替换，保留属主 / 权限。属主（system 1000:1000）一定要保留：root 的 600 文件 system_server 读不了，整个文件会被当成空的。
+# 老机型的 busybox 可能没有 stat：用 ls -ln；还拿不到就原地写回（同一个 inode，属主 / 权限不变）
+appprof_xml_scrub() {
+    ax_f=$1
+    [ -f "$ax_f" ] && grep -q "$2" "$ax_f" 2>/dev/null || return 0
+    ax_o=$(stat -c '%u:%g' "$ax_f" 2>/dev/null) || ax_o=; ax_m=$(stat -c '%a' "$ax_f" 2>/dev/null) || ax_m=
+    [ -n "$ax_o" ] || ax_o=$(ls -ln "$ax_f" 2>/dev/null | awk '$3 ~ /^[0-9]+$/ && $4 ~ /^[0-9]+$/ { print $3 ":" $4 }')
+    if sed "$3" "$ax_f" > "$ax_f.vdtmp" && [ -s "$ax_f.vdtmp" ] &&
+       if [ -n "$ax_o" ]; then chown "$ax_o" "$ax_f.vdtmp" && chmod "${ax_m:-600}" "$ax_f.vdtmp" && mv -f "$ax_f.vdtmp" "$ax_f"
+       else cat "$ax_f.vdtmp" > "$ax_f" && rm -f "$ax_f.vdtmp"; fi; then
+        t "$4: removed $5 from ${ax_f##*/}"
+    else rm -f "$ax_f.vdtmp"; t "$4: could not clean ${ax_f##*/}"; fi
     return 0
 }
 appprof_density_boot() { appprof_density_scrub; }
+
+# ---- 顶部留白：TOPGAP=<dp>（反馈 #388：K8 上微信读书首页、书架的搜索栏贴着屏幕顶）----
+# 这个应用在前台时把屏幕顶上让出一截（IWindowManager.setOverscan(display, 左, 上, 右, 下)，等于 wm overscan 0,<上>,0,0），
+# 切走时一定复原：回桌面 / 换到没设留白的应用（appprof_fg）、返回 Kindle 冻结之前（appprof_density_reset，watchdog.sh do_exit）、
+# 停止 Android 以后和下次开机之前（appprof_density_scrub：overscan 存在 /data/system/display_settings.xml 里，重启也还在）。
+# 屏保不复原：屏保期间前台还是这个应用、Android 的画面看不见；复原再让回去会让应用多排两次版（还可能正赶上冻结），醒来照旧。
+# 值是 dp（按系统原本的密度换成像素：小 16 ≈ 状态栏的三分之二，中 24 = 状态栏高度），各机型看起来一样高。
+# 实现：容器里 service call window 15（原生程序，约 50 ms；wm overscan 要起 app_process，约 1 秒）。
+#   Android 7.1 的 IWindowManager：…12 setForcedDisplayDensityForUser、13 clear…、14 setForcedDisplayScalingMode、15 setOverscan。
+#   15 调不通（不是 Parcel(00000000)：别的镜像编号不一样）或 settings.conf 里 TOPGAP_WM=1：改用 wm overscan，放后台跑，不挡前台切换。
+# 让出来的那一截系统不画（SurfaceFlinger 填黑）：宿主把像素数写进 $X/ctl/topgap，桌面（VeraHome TopGap）在那里盖一条白的。
+# $W/topgap.cur = 现在让出的像素（没有 = 没让）；只有值真的变了才调一次。$W/topgap.any = 合并表里有应用设了 TOPGAP
+# （没有任何应用设过时 appprof_fg 里一次 fork 都不多）。
+APPPROF_GAP_SETTINGS="$SYS/data/system/display_settings.xml"
+
+# 桌面“应用优化”页的选项（appknobs.d/topgap）；顺便记下有没有应用设过
+appprof_topgap_publish() {
+    mkdir -p $X/appknobs.d
+    echo 'TOPGAP|顶部留白（搜索栏贴着屏幕顶时用）|关=0,小=16,中（状态栏高度）=24,大=36,特大=48' > $X/appknobs.d/topgap.tmp 2>/dev/null &&
+        chmod 644 $X/appknobs.d/topgap.tmp && mv -f $X/appknobs.d/topgap.tmp $X/appknobs.d/topgap
+    if grep -q '[ ;]TOPGAP=[1-9]' $X/appprof 2>/dev/null; then : > $W/topgap.any; else rm -f $W/topgap.any; fi
+}
+
+# 这个包要让出的像素（空 = 不让）。$2 = 已经查好的 spec（appprof_fg 里有，省一次 awk）
+appprof_topgap_want() {
+    [ "$1" = home ] && return 0
+    if [ $# -ge 2 ]; then tg_s=$2; else tg_s=$(appprof_spec "$1"); fi
+    case ";$tg_s;" in *";TOPGAP="*) ;; *) return 0 ;; esac
+    tg_v=${tg_s##*TOPGAP=}; tg_v=${tg_v%%;*}
+    case "$tg_v" in ''|0|*[!0-9]*) return 0 ;; esac
+    [ "$tg_v" -le 200 ] 2>/dev/null || return 0
+    tg_d=; [ -f $W/density.initial ] && read -r tg_d < $W/density.initial
+    if [ -z "$tg_d" ]; then
+        tg_d=$(appprof_wm 10 i32 0 | appprof_parcel_words | head -1)
+        case "$tg_d" in ''|*[!0-9]*) tg_d= ;; *) echo "$tg_d" > $W/density.initial ;; esac
+    fi
+    case "$tg_d" in ''|*[!0-9]*) tg_d=160 ;; esac
+    echo $(( (tg_v * tg_d + 80) / 160 ))
+}
+
+# 前台变了：按这个包让 / 复原。没有任何应用设过、现在也没让：直接返回（只有 shell 内建命令）
+appprof_topgap_fg() {
+    [ -f $W/topgap.any ] || [ -s $W/topgap.cur ] || return 0
+    if [ $# -ge 2 ]; then appprof_topgap_set "$(appprof_topgap_want "$1" "$2")"
+    else appprof_topgap_set "$(appprof_topgap_want "$1")"; fi
+}
+
+# 冻结前：复原（同步做完，冻住以后就调不了了）
+appprof_topgap_reset() { [ -s $W/topgap.cur ] && appprof_topgap_set "" sync; return 0; }
+
+# 把顶部留白设成 $1 像素（空 / 0 = 复原）；和现在一样就什么都不做。$2 = sync：wm overscan 也不放后台
+appprof_topgap_set() {
+    tg_new=${1:-0}; [ "$tg_new" = 0 ] && tg_new=
+    tg_cur=; [ -f $W/topgap.cur ] && read -r tg_cur < $W/topgap.cur
+    [ "$tg_new" = "$tg_cur" ] && return 0
+    if [ ! -f $W/topgap.wm ] && ! grep -qx 'TOPGAP_WM=1' "$SYS/settings.conf" 2>/dev/null; then
+        tg_r=$(appprof_wm 15 i32 0 i32 0 i32 "${tg_new:-0}" i32 0 i32 0) || return 1   # Android 没在跑：什么都不做
+        case "$tg_r" in
+            'Result: Parcel(00000000 '*) appprof_topgap_done "$tg_new" "$tg_cur"; return 0 ;;
+            '') return 1 ;;                                    # 超时 / 没有回复：下次前台变化再试
+        esac
+        : > $W/topgap.wm; t "top gap: service call window 15 refused ($(printf '%s' "$tg_r" | head -c 60)), using wm overscan"
+    fi
+    # wm overscan：约 1 秒。前台切换时放后台（只有一个在跑，跑完再看一眼要的值变没变，最后一定落在最新的值上）
+    echo "${tg_new:-0}" > $W/topgap.want
+    appprof_topgap_done "$tg_new" "$tg_cur"
+    if [ "$2" = sync ]; then appprof_topgap_wm; return 0; fi
+    alive $W/topgap.pid && return 0
+    ( appprof_topgap_wm ) </dev/null >/dev/null 2>&1 3>&- &
+    echo $! > $W/topgap.pid
+}
+appprof_topgap_wm() {
+    tg_i=0
+    while [ $tg_i -lt 5 ]; do
+        tg_w=; read -r tg_w < $W/topgap.want 2>/dev/null
+        if [ "${tg_w:-0}" = 0 ]; then tg_a=reset; else tg_a="0,$tg_w,0,0"; fi
+        tg_in=$(vd_in) && vd_timeout 10 $tg_in /system/bin/wm overscan $tg_a >/dev/null 2>&1
+        tg_w2=; read -r tg_w2 < $W/topgap.want 2>/dev/null
+        [ "$tg_w2" = "$tg_w" ] && break
+        tg_i=$((tg_i + 1))
+    done
+    rm -f $W/topgap.pid
+}
+# 记下现在的值，告诉桌面盖白条（$X/ctl/topgap：像素，0 = 撤掉）
+appprof_topgap_done() {
+    if [ -n "$1" ]; then echo "$1" > $W/topgap.cur; else rm -f $W/topgap.cur; fi
+    [ -d $X/ctl ] && { echo "${1:-0}" > $X/ctl/.topgap.tmp && chmod 644 $X/ctl/.topgap.tmp && mv -f $X/ctl/.topgap.tmp $X/ctl/topgap; } 2>/dev/null
+    t "top gap: ${1:-off}${2:+ (was $2)}"
+}
+
+# Android 没在跑时：从 display_settings.xml 里抹掉 overscanTop（底边是以前导航栏的老办法留的，NavBarService 自己管，不动它）
+appprof_topgap_scrub() {
+    rm -f $W/topgap.cur $W/topgap.want $W/topgap.wm $W/topgap.pid $X/ctl/topgap
+    for tg_f in "$APPPROF_GAP_SETTINGS" "$APPPROF_GAP_SETTINGS.bak"; do
+        appprof_xml_scrub "$tg_f" 'overscanTop="[1-9]' 's/ overscanTop="[0-9]*"//' "top gap" "a saved top overscan"
+    done
+    return 0
+}
 
 # ---- 系统镜像里的每应用设置（feat/fw-oec：framework 的 com.android.internal.vd.OecConfig）----
 # 镜像带 ro.vd.oec=1 时，每个应用进程启动时自己读 $X/appoec（容器里 /dev/kfb/appoec），恢复到前台时文件变了再读一次：
@@ -396,6 +508,7 @@ appprof_oec_publish() {
         'OEC_FLING|惯性滑动|有动画=0,直接跳到停止位置=1' \
         'OEC_SMOOTH|平滑滚动动画|有=0,关（直接跳）=1' \
         'OEC_PAGEKEY|翻页键|翻页键=0,当音量键=1,模拟滑动=2' \
+        'PKTAP|翻页键改成点屏幕右侧 / 左侧（应用不认翻页键时用）|关=0,开=1' \
         'OEC_TOAST|提示框（Toast）黑字白底|关=0,开=1' \
         'OEC_LIGHTBAR|系统栏浅色|关=0,开=1' \
         'OEC_DLGBORDER|对话框加黑边|关=0,开=1' \

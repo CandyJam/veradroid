@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="com.veradroid.manager"
+    android:versionCode="3"
+    android:versionName="0.3.0">
+
+    <uses-sdk android:minSdkVersion="21" android:targetSdkVersion="33" />
+
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- 备份 / 笔记存到手机“下载”目录：Android 10 起经 MediaStore 不用权限，只有 9 及以下要 -->
+    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />
+    <!-- “从手机已装的应用里选”要能看到已装应用的列表（Android 11+） -->
+    <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
+    <uses-feature android:name="android.hardware.usb.host" android:required="false" />
+
+    <application
+        android:label="@string/app_name"
+        android:icon="@drawable/ic_launcher"
+        android:theme="@android:style/Theme.Material.Light.NoActionBar"
+        android:allowBackup="false"
+        android:largeHeap="true"
+        android:usesCleartextTraffic="true">
+
+        <activity android:name=".MainActivity"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:configChanges="orientation|screenSize|keyboardHidden">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <!-- 插上 Kindle（亚马逊厂商号 0x1949）时系统问要不要用本应用打开，同意后自动有 USB 权限 -->
+            <intent-filter>
+                <action android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED" />
+            </intent-filter>
+            <meta-data android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED" android:resource="@xml/usb_filter" />
+        </activity>
+        <activity android:name=".WifiActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
+        <activity android:name=".InstallActivity" android:exported="false" android:configChanges="orientation|screenSize" />
+        <activity android:name=".JailbreakActivity" android:exported="false" android:configChanges="orientation|screenSize|keyboardHidden" android:windowSoftInputMode="adjustResize" />
+        <activity android:name=".BooksActivity" android:exported="false" android:configChanges="orientation|screenSize" />
+        <activity android:name=".ProgressActivity" android:exported="false" />
+        <activity android:name=".ShelfActivity" android:exported="false" />
+        <activity android:name=".ReaderActivity" android:exported="false" android:configChanges="orientation|screenSize|keyboardHidden" />
+        <activity android:name=".AdminActivity" android:exported="false" android:configChanges="orientation|screenSize" />
+        <activity android:name=".HealthActivity" android:exported="false" android:configChanges="orientation|screenSize" />
+        <activity android:name=".BackupActivity" android:exported="false" android:configChanges="orientation|screenSize" />
+        <activity android:name=".SaverActivity" android:exported="false" android:configChanges="orientation|screenSize" />
+        <activity android:name=".FontsActivity" android:exported="false" android:configChanges="orientation|screenSize" />
+        <activity android:name=".DictActivity" android:exported="false" android:configChanges="orientation|screenSize" />
+        <activity android:name=".AppsActivity" android:exported="false" android:configChanges="orientation|screenSize" />
+        <activity android:name=".BookToolsActivity" android:exported="false" android:configChanges="orientation|screenSize" />
+        <activity android:name=".NotesActivity" android:exported="false" android:configChanges="orientation|screenSize" />
+        <activity android:name=".WebActivity" android:exported="false" android:configChanges="orientation|screenSize|keyboardHidden" />
+    </application>
+</manifest>

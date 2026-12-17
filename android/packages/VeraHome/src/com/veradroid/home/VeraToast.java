@@ -23,8 +23,9 @@ final class VeraToast {
 
     private VeraToast() { }
 
-    static void show(final Context c, final String msg) {
-        if (c == null || msg == null) return;
+    static void show(final Context c, final String msg0) {
+        if (c == null || msg0 == null) return;
+        final String msg = L.t(msg0);
         if (Looper.myLooper() != Looper.getMainLooper()) {
             H.post(new Runnable() {
                 @Override public void run() { show(c, msg); }

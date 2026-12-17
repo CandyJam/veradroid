@@ -5,10 +5,16 @@
 NET=10.168.77
 SLIRP=$VD/bin/slirp4netns
 
+# 给安卓的上游 DNS：Kindle 自己现在用的（Wi-Fi 下发的，只要 IPv4、不要回环）在前，ANDROID_DNS（公共 DNS）在后兜底，去重。
+# 以前公共 DNS 在前：slirp 只用第一个，hostnet 也只取前两个，校园网 / 公司网拦外部 DNS 时 Kindle 能上网、安卓里的应用
+# 却解析不了域名（#245 KPW3：“Kindle 已联网，微信读书联网失败”，DNS 只剩 223.5.5.5 / 223.6.6.6）。
+dns_upstream() {
+    { sed -n 's/^nameserver[[:space:]]*\([0-9]\{1,3\}\.[0-9]\{1,3\}\.[0-9]\{1,3\}\.[0-9]\{1,3\}\)[[:space:]]*$/\1/p' "$(readlink -f /etc/resolv.conf)" 2>/dev/null | grep -v '^127\.'
+      for d in $ANDROID_DNS; do echo "$d"; done; } | awk 'NF && !seen[$1]++'
+}
 net_setup() {
-    # DNS：ANDROID_DNS 在前，Kindle 当前的在后。只在 slirp 自己的 mount 命名空间里 bind，不动 Kindle 的 /etc
-    { for d in $ANDROID_DNS; do echo "nameserver $d"; done
-      grep '^nameserver' "$(readlink -f /etc/resolv.conf)" 2>/dev/null; } > $W/resolv.conf
+    # DNS：Kindle 当前的在前，ANDROID_DNS 在后（dns_upstream）。只在 slirp 自己的 mount 命名空间里 bind，不动 Kindle 的 /etc
+    dns_upstream | sed 's/^/nameserver /' > $W/resolv.conf
     # Wi-Fi 省电模式保持开着（电池优先）：仅在 WIFI_PS=off 或传书/下载（wifi_ps_tick）时关闭，避免离线/轻度阅读白耗电
     [ "${WIFI_PS:-auto}" = off ] && wifi_ps_off
     return 0
@@ -95,9 +101,7 @@ hostnet_write() {
         echo "iface=$dev"
         [ -n "$addr" ] && echo "addr=$addr"
         [ -n "$gw" ] && echo "gw=$gw"
-        for d in $ANDROID_DNS; do echo "dns=$d"; done
-        # 只要 IPv4：以前的 [0-9.]* 把 IPv6 的 "240c::6666" 截成了 "240"（用户诊断 的 dns=240）
-        sed -n 's/^nameserver[[:space:]]*\([0-9]\{1,3\}\.[0-9]\{1,3\}\.[0-9]\{1,3\}\.[0-9]\{1,3\}\)[[:space:]]*$/dns=\1/p' "$(readlink -f /etc/resolv.conf)" 2>/dev/null
+        dns_upstream | sed 's/^/dns=/'
     } > $X/hostnet
     chmod 644 $X/hostnet
     t "net: host network for android: $(tr '\n' ' ' < $X/hostnet)"
@@ -234,8 +238,7 @@ net_probe() { # 从 Android 里面：解析 + TCP 连 80。通了返回 0（$NP_
 }
 net_slirp_dns() { # slirp 的上游 DNS 换成 Kindle 现在的（同一个文件原地改写：bind 挂载认 inode，libslirp 看到修改时间变了就重读）
     [ -f $W/resolv.conf ] || return 0
-    { for d in $ANDROID_DNS; do echo "nameserver $d"; done
-      grep '^nameserver' "$(readlink -f /etc/resolv.conf)" 2>/dev/null; } > $W/resolv.new
+    dns_upstream | sed 's/^/nameserver /' > $W/resolv.new
     cmp -s $W/resolv.new $W/resolv.conf || { cat $W/resolv.new > $W/resolv.conf; t "net: slirp dns now $(awk '{printf "%s ", $2}' $W/resolv.conf)"; }
     rm -f $W/resolv.new
 }
@@ -271,12 +274,14 @@ net_slirp_restart() {
     fi
 }
 netd_wedged() { # chroot 模式：netd 有线程一直在跑（老 netd 的 clearTetheringRules 死循环）
-    np=$(chroot /proc/$(cat $W/pid)/root /system/bin/toybox pidof netd 2>/dev/null | cut -d' ' -f1)
-    [ -n "$np" ] || np=$(for d in /proc/[0-9]*; do [ "$(cat $d/comm 2>/dev/null)" = netd ] && { echo ${d#/proc/}; break; }; done)
+    nh_proc=${NET_PROC:-/proc}
+    np=$(chroot $nh_proc/$(cat $W/pid 2>/dev/null)/root /system/bin/toybox pidof netd 2>/dev/null | cut -d' ' -f1)
+    [ -n "$np" ] || np=$(for d in $nh_proc/[0-9]*; do [ "$(cat $d/comm 2>/dev/null)" = netd ] && { echo ${d#$nh_proc/}; break; }; done)
     [ -n "$np" ] || return 1
+    nh_hz=$(getconf CLK_TCK 2>/dev/null); case "$nh_hz" in ''|*[!0-9]*|0) nh_hz=100 ;; esac   # GitHub #13：不要写死 HZ=100
     a=$(awk '{ if (sub(/^.*\) +/, "")) s += $12 + $13 } END { print s + 0 }' /proc/$np/task/*/stat 2>/dev/null); sleep 2
     b=$(awk '{ if (sub(/^.*\) +/, "")) s += $12 + $13 } END { print s + 0 }' /proc/$np/task/*/stat 2>/dev/null)
-    [ $((b - a)) -ge 150 ] 2>/dev/null   # 2 秒里用户态+内核态 ≥ 1.5 秒 = 在空转
+    [ $((b - a)) -ge $((nh_hz * 3 / 2)) ] 2>/dev/null   # 2 秒里用户态+内核态 ≥ 1.5 秒 = 在空转
 }
 net_frozen() { # Android 处于屏保或冻结态：不要做探测或重启 slirp（43313616300AD 诊断：锁屏 24s 后 net_heal 误判并重启 slirp）
     [ "$(cat $W/sleep.cur 2>/dev/null)" = saver ] && return 0
@@ -365,6 +370,33 @@ hostnet_eth_kick() {
     t "net: android's ethernet tracking was stuck ($(printf '%s\n' "$hk_s" | grep -m1 'Link state' | sed 's/^ *//')): restarted it"
     return 0
 }
+# 网页认证（校园网 / 酒店 Wi-Fi）：Kindle 连上了，但要先在网页上登录才能上网。Android 运行时 Kindle 自己的认证页弹不出来，
+# 结果是 Kindle 显示已联网、应用全都上不了网。这里从宿主（被认证的就是这台 Kindle）请求一个只回 204 的地址：
+# 被改成跳转或一张网页 = 要登录，把登录地址交给桌面（ctl/portal.url + act.portal），桌面问用户要不要打开。
+# 同一个网络只提示一次；之后回 204（登录好了）就把 portal.url 删掉。连不上 / 其它错误不算认证，交给下面的探测和修复。
+PORTAL_PROBE_URL=${PORTAL_PROBE_URL:-http://connect.rom.miui.com/generate_204}
+portal_check() {
+    [ "${PORTAL_CHECK:-1}" = 1 ] || return 0
+    type curl >/dev/null 2>&1 || return 0
+    pc_w=$(vd_timeout 12 curl -s -o $W/portal.body -m 8 --connect-timeout 5 -w '%{http_code} %{redirect_url}' "$PORTAL_PROBE_URL" 2>/dev/null) || pc_w=000
+    set -- $pc_w; pc_c=$1; pc_u=$2
+    case "$pc_c" in
+        204) [ -f $X/ctl/portal.url ] && t "portal: web login done (204)"
+             rm -f $X/ctl/portal.url $W/portal.sig $W/portal.body; return 0 ;;
+        301|302|303|307|308) [ -n "$pc_u" ] || pc_u=$PORTAL_PROBE_URL ;;
+        200) [ -s $W/portal.body ] || { rm -f $W/portal.body; return 0; }; pc_u=$PORTAL_PROBE_URL ;;
+        *) rm -f $W/portal.body; return 0 ;;
+    esac
+    rm -f $W/portal.body
+    case "$pc_u" in http://*|https://*) ;; *) return 0 ;; esac
+    pc_s=$(net_sig)
+    [ -f $X/ctl/portal.url ] && [ "$(cat $W/portal.sig 2>/dev/null)" = "$pc_s" ] && return 0
+    echo "$pc_u" > $X/ctl/.portal.url.$$ && chmod 644 $X/ctl/.portal.url.$$ && mv -f $X/ctl/.portal.url.$$ $X/ctl/portal.url || return 0   # 桌面（非 root）要能读
+    echo "$pc_s" > $W/portal.sig
+    t "portal: this wi-fi needs a web login (HTTP $pc_c): asking android to open it"
+    : > $X/ctl/.act.portal.$$ && mv -f $X/ctl/.act.portal.$$ $X/ctl/act.portal
+    return 0
+}
 net_heal() {
     [ -f $W/booted ] || return 0
     nh_why=$1
@@ -405,6 +437,7 @@ net_heal() {
     else net_slirp_dns; fi
     sleep ${NET_SETTLE_S:-3}
     net_frozen && { t "net check ($nh_why): android frozen/saver before probe, skipping"; return 0; }
+    portal_check
     net_probe; nh_pr=$?
     [ $nh_pr = 0 ] && { _net_ok ok ""; return 0; }
     # 2 = Android 没在跑（崩溃 / 正在停止）：不是网络的问题，别去“修”（以前走到下面重启 slirp，$P 是空的）

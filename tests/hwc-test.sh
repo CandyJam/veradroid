@@ -13,21 +13,24 @@ mkdir -p "$T/kfb"
 gcc -O2 -std=gnu99 -Wall -Wno-unused-function -pthread -DKFB_DIR="\"$T/kfb\"" -I"$R/tests/hwc/include" -I"$R/android/hwcomposer" \
     -o "$T/run" "$R/tests/hwc/run.c"
 rc=0
-for mode in ok nofb2; do
+for mode in ok nofb2 lock; do
     rm -f "$T/kfb"/*
     echo "64 48" > "$T/kfb/info"; echo 30 > "$T/kfb/hz"; echo 51 > "$T/kfb/hwc.dim"
     dd if=/dev/zero of="$T/kfb/fb" bs=$((64 * 48 * 4)) count=2 2>/dev/null
     mkfifo "$T/kfb/epd.fifo"
     [ $mode = ok ] && : > "$T/kfb/fb2.ok"
+    # fb.lock as veradroid-epd creates it (4 KB, magic "VDL1" in word 7)
+    [ $mode = lock ] && { dd if=/dev/zero of="$T/kfb/fb.lock" bs=4096 count=1 2>/dev/null; printf 'VDL1' | dd of="$T/kfb/fb.lock" bs=1 seek=28 conv=notrunc 2>/dev/null; }
     "$T/run" "$T/kfb" $mode || rc=1
     [ $mode = nofb2 ] && [ -e "$T/kfb/fb2" ] && { echo "FAIL nofb2: the module created page 2"; rc=1; }
 done
 # the bridges must announce page 2 (display/epd.c creates fb2.ok next to its shared buffer)
 grep -q '"/fb2.ok"' "$R/display/epd.c" || { echo "FAIL display/epd.c does not create fb2.ok"; rc=1; }
+grep -q '"/fb.lock"' "$R/display/epd.c" || { echo "FAIL display/epd.c does not create fb.lock"; rc=1; }
 # every host ships the module built from this source: same version string as the source's dump line
 for so in "$R"/host/*/bin/hwcomposer.kindle.so; do
     [ -e "$so" ] || continue    # built modules are not in the source tree
-    grep -q 'left page 2' "$so" || { echo "FAIL $so is older than android/hwcomposer/hwc_kindle.c (no fb2.ok handling)"; rc=1; }
+    grep -q 'fb.lock %s' "$so" || { echo "FAIL $so is older than android/hwcomposer/hwc_kindle.c (no fb.lock)"; rc=1; }
 done
 [ $rc = 0 ] && echo "hwc-test: ok"
 exit $rc

@@ -59,7 +59,7 @@ final class BlocksPanel {
     }
 
     /** 方块面板一排最多 5 个（Kindle 的快捷设置也是 5 个）。 */
-    static final int MAX_TILES = 5;
+    static final int MAX_TILES = 6;   // 和经典面板一样最多 6 个：切换风格不会少一个按钮（群反馈 12-11）
 
     private final Context ctx;
     private final WindowManager wm;
@@ -141,27 +141,34 @@ final class BlocksPanel {
             setOrientation(VERTICAL);
             setGravity(Gravity.CENTER);
             icon = new Icons.IconView(ctx, k);
-            addView(icon, Blocks.lp(dp(28), dp(28)));
-            name = Ui.text(ctx, caption, 13, true);
+            // 2026-12 重建：图标放在一个圆里（开 = 实心黑圆白图标），整块不再套方框；像手机控制中心，一眼看出哪几个开着
+            FrameLayout disc = new FrameLayout(ctx);
+            ring = new Blocks.Ring(ctx, false);
+            disc.setBackground(ring);
+            disc.addView(icon, new FrameLayout.LayoutParams(dp(26), dp(26), Gravity.CENTER));
+            addView(disc, Blocks.lp(dp(56), dp(56)));
+            name = Ui.text(ctx, caption, 13, false);
             name.setGravity(Gravity.CENTER);
             name.setSingleLine(true);
             name.setEllipsize(TextUtils.TruncateAt.END);
             name.setPadding(0, dp(4), 0, 0);
             addView(name, Blocks.match());
-            setPadding(dp(2), dp(10), dp(2) + Blocks.shade(ctx), dp(8) + Blocks.shade(ctx));
-            setMinimumHeight(dp(84));
+            setPadding(dp(2), dp(8), dp(2), dp(6));
+            setMinimumHeight(dp(92));
             paint();
             setClickable(true);
             setOnClickListener(l);
             Blocks.fast(this);
         }
+        private final Blocks.Ring ring;
         private void paint() {
-            setBackground(new Blocks.Frame(ctx, true, false, on));
+            ring.on = on;
+            ring.invalidateSelf();
             icon.setInverted(on);
-            name.setTextColor(on ? Color.WHITE : Color.BLACK);
+            Fonts.apply(name, on);   // 开着的名字加粗
         }
         void set(boolean v) { if (v != on) { on = v; paint(); } }
-        void setCaption(String s) { if (s != null && !s.contentEquals(name.getText())) name.setText(s); }
+        void setCaption(String s) { s = L.t(s); if (s != null && !s.contentEquals(name.getText())) name.setText(s); }
     }
 
     private BlocksPanel(Context c, String conf) {
@@ -177,7 +184,7 @@ final class BlocksPanel {
         final LinearLayout body = new LinearLayout(ctx);
         body.setOrientation(LinearLayout.VERTICAL);
         body.setPadding(dp(16), dp(8), dp(16), dp(14));
-        final int ruleH = Blocks.stroke(ctx) + Blocks.shade(ctx);
+        final int ruleH = Blocks.stroke(ctx) * 3;   // 面板下沿：框线的三倍粗（第二十七轮 2→3，PW6 上 6 像素：没有阴影，只靠这道线和下面的页面分开）
         final int maxBodyH = Math.max(dp(240), (int) (ctx.getResources().getDisplayMetrics().heightPixels * 0.85f) - ruleH);
         scroll = new PageScrollView(ctx) {
             @Override protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
@@ -206,7 +213,8 @@ final class BlocksPanel {
         LinearLayout tl = new LinearLayout(ctx);
         tl.setOrientation(LinearLayout.VERTICAL);
         tl.addView(Blocks.cap(ctx, "Quick settings"));
-        clock = Ui.text(ctx, "", 26, true);
+        clock = Ui.text(ctx, "", 30, false);
+        Fonts.title(clock);   // 第九轮：时间用 Bookerly / 宋体
         tl.addView(clock);
         top.addView(tl);
         info = Ui.text(ctx, "", 14, false);
@@ -220,29 +228,28 @@ final class BlocksPanel {
         body.addView(top, Blocks.match());
 
         // 顶部一键导航：回到桌面 | 切换应用 | 息屏 | 回到 Kindle（在任何应用里下拉面板最先看到）
+        // 2026-12 重建：四个导航不再是四个方框按钮，而是一条上下细线夹住的工具条，图标 + 字，中间细竖线隔开
         LinearLayout go = new LinearLayout(ctx);
-        go.addView(Blocks.button(ctx, "回到桌面", false, new View.OnClickListener() {
+        go.setBackground(new Blocks.Open(Blocks.hairline(ctx), Blocks.hairline(ctx)));
+        go.addView(navBtn(Icons.Kind.HOME, "回到桌面", new View.OnClickListener() {
             @Override public void onClick(View v) { goHome(); }
         }), Blocks.weight(1));
-        LinearLayout.LayoutParams swp = Blocks.weight(1);
-        swp.leftMargin = dp(6);
-        go.addView(Blocks.button(ctx, "切换应用", false, new View.OnClickListener() {
+        go.addView(navSep());
+        go.addView(navBtn(Icons.Kind.SWITCH, "切换应用", new View.OnClickListener() {
             @Override public void onClick(View v) { start(new Intent(ctx, SwitcherActivity.class)); finish(); }
-        }), swp);
-        LinearLayout.LayoutParams sp = Blocks.weight(1);
-        sp.leftMargin = dp(6);
-        go.addView(Blocks.button(ctx, "息屏", false, new View.OnClickListener() {
+        }), Blocks.weight(1));
+        go.addView(navSep());
+        go.addView(navBtn(Icons.Kind.MOON, "息屏", new View.OnClickListener() {
             @Override public void onClick(View v) {
                 finish();
                 handler.postDelayed(new Runnable() { @Override public void run() { HostLink.cmd("sleepnow"); } }, 150);
             }
-        }), sp);
-        LinearLayout.LayoutParams kp = Blocks.weight(1);
-        kp.leftMargin = dp(6);
-        go.addView(Blocks.button(ctx, "回到 Kindle", false, new View.OnClickListener() {
+        }), Blocks.weight(1));
+        go.addView(navSep());
+        go.addView(navBtn(Icons.Kind.BOOK, "回到 Kindle", new View.OnClickListener() {
             @Override public void onClick(View v) { HostLink.cmd("exit"); finish(); }
-        }), kp);
-        body.addView(go, Blocks.gap(ctx, 10));
+        }), Blocks.weight(1));
+        body.addView(go, Blocks.gap(ctx, 12));
 
         // 一排方块开关
         LinearLayout row = new LinearLayout(ctx);
@@ -264,11 +271,9 @@ final class BlocksPanel {
             if ("xfer".equals(id)) t.setOnLongClickListener(new View.OnLongClickListener() { @Override public boolean onLongClick(View v) {
                 finish(); ctx.startActivity(new android.content.Intent(ctx, TransferActivity.class).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)); return true; } });
             tiles.put(id, t);
-            LinearLayout.LayoutParams lp = Blocks.weight(1);
-            if (row.getChildCount() > 0) lp.leftMargin = dp(8);
-            row.addView(t, lp);
+            row.addView(t, Blocks.weight(1));
         }
-        if (tiles.size() > 0) body.addView(row, Blocks.gap(ctx, 10));
+        if (tiles.size() > 0) body.addView(row, Blocks.gap(ctx, 14));
 
         // 屏幕光：置顶在刷新/旋转之前，横屏矮屏下拉也能直接调亮度，无需滚动
         LinearLayout g = group("屏幕光");
@@ -285,7 +290,7 @@ final class BlocksPanel {
         g.addView(warmRow, Blocks.match());
         warmRow.setTag(h1);
         autoSwitch = new Blocks.Switch(ctx, false, new Icons.Toggle.Listener() { @Override public void onToggle(boolean on) { HostLink.cmd("lightauto " + (on ? 1 : 0)); } });
-        autoRow = Blocks.row(ctx, "自动亮度", "Auto", autoSwitch);
+        autoRow = (LinearLayout) Blocks.flush(Blocks.row(ctx, "自动亮度", "Auto", autoSwitch));
         View h2 = Blocks.hair(ctx);
         g.addView(h2);
         g.addView(autoRow, Blocks.match());
@@ -297,8 +302,11 @@ final class BlocksPanel {
         // 在第三方应用内切换自动按包名记忆（AppProf），切回该应用自动恢复；在桌面切换则改全局默认。
         refreshBox = group("刷新模式");
         refreshHead = (TextView) refreshBox.getChildAt(0);
-        LinearLayout rrow = new LinearLayout(ctx);
-        rrow.setPadding(dp(8), dp(8), dp(8), dp(8));
+        LinearLayout rline = new LinearLayout(ctx);
+        rline.setGravity(Gravity.CENTER_VERTICAL);
+        rline.setPadding(0, dp(10), 0, dp(10));
+        // 四档是一个分段条（外面细框圆角、选中的是内缩黑块），“全刷”是动作不是档位，单独放在右边
+        LinearLayout rrow = new SegFrame(ctx);
         for (int i = 0; i < REFRESH_LABELS.length; i++) {
             final int val = REFRESH_VALS[i];
             TextView b = Ui.text(ctx, REFRESH_LABELS[i], 14, true);
@@ -310,15 +318,23 @@ final class BlocksPanel {
             });
             Blocks.fast(b);
             refreshBtns[i] = b;
-            LinearLayout.LayoutParams rlp = Blocks.weight(1);
-            if (i > 0) rlp.leftMargin = dp(6);
-            rrow.addView(b, rlp);
+            rrow.addView(b, Blocks.weight(1));
         }
-        TextView fullBtn = Ui.text(ctx, "全刷", 14, true);
+        rline.addView(rrow, Blocks.weight(1));
+        // 第十三轮：“全刷”不再是一颗空心胶囊（和左边的档位混在一起），改成竖线隔开的“图标 + 小字”，一看就是个动作
+        View fsep = Blocks.vrule(ctx);
+        LinearLayout.LayoutParams fsp = new LinearLayout.LayoutParams(Blocks.hairline(ctx), dp(36));
+        fsp.leftMargin = dp(8);
+        rline.addView(fsep, fsp);
+        LinearLayout fullBtn = new LinearLayout(ctx);
+        fullBtn.setOrientation(LinearLayout.VERTICAL);
         fullBtn.setGravity(Gravity.CENTER);
-        fullBtn.setMinimumHeight(dp(44));
-        fullBtn.setBackground(Blocks.plain(ctx));
-        fullBtn.setTextColor(Color.BLACK);
+        fullBtn.addView(new Icons.IconView(ctx, Icons.Kind.REFRESH), Blocks.lp(dp(22), dp(22)));
+        TextView fl = Ui.text(ctx, "全刷", 12, false);
+        fl.setGravity(Gravity.CENTER);
+        fl.setPadding(0, dp(3), 0, 0);
+        fullBtn.addView(fl);
+        fullBtn.setContentDescription("全刷");
         fullBtn.setClickable(true);
         fullBtn.setOnClickListener(new View.OnClickListener() {
             @Override public void onClick(View v) {
@@ -327,17 +343,14 @@ final class BlocksPanel {
             }
         });
         Blocks.fast(fullBtn);
-        LinearLayout.LayoutParams flp = Blocks.weight(1);
-        flp.leftMargin = dp(6);
-        rrow.addView(fullBtn, flp);
-        refreshBox.addView(rrow, Blocks.match());
+        rline.addView(fullBtn, new LinearLayout.LayoutParams(dp(64), dp(56)));
+        refreshBox.addView(rline, Blocks.match());
         paintRefresh();
         body.addView(refreshBox, Blocks.gap(ctx, 12));
 
         // 屏幕旋转：一键四向旋转（竖屏 / 横屏·口右 / 倒竖 / 横屏·口左）
         rotBox = group("屏幕旋转");
-        LinearLayout rotRow = new LinearLayout(ctx);
-        rotRow.setPadding(dp(8), dp(8), dp(8), dp(8));
+        LinearLayout rotRow = new SegFrame(ctx);
         for (int i = 0; i < ROT_LABELS.length; i++) {
             final int idx = i;
             TextView b = Ui.text(ctx, ROT_LABELS[i], 14, true);
@@ -349,45 +362,47 @@ final class BlocksPanel {
             });
             Blocks.fast(b);
             rotBtns[i] = b;
-            LinearLayout.LayoutParams rlp = Blocks.weight(1);
-            if (i > 0) rlp.leftMargin = dp(6);
-            rotRow.addView(b, rlp);
+            rotRow.addView(b, Blocks.weight(1));
         }
-        rotBox.addView(rotRow, Blocks.match());
+        LinearLayout.LayoutParams rotLp = Blocks.match();
+        rotLp.topMargin = dp(10); rotLp.bottomMargin = dp(10);
+        rotBox.addView(rotRow, rotLp);
         paintRotate();
         body.addView(rotBox, Blocks.gap(ctx, 12));
+        if (!showSection(ctx, "panel_rotate")) rotBox.setVisibility(View.GONE);   // 设置里可以关掉不常用的分组（#260）
 
         // 优化机器状态：一条和“回到 Kindle”一样宽的方框，点了按顺序清后台 / 提速 / 省电，下面出一张结果卡片
         optBar = new LinearLayout(ctx);
         optBar.setGravity(Gravity.CENTER_VERTICAL);
-        optBar.setBackground(Blocks.plain(ctx));
-        optBar.setPadding(dp(14), dp(6), dp(14), dp(6));
-        optBar.setMinimumHeight(dp(52));
+        optBar.setBackground(new Blocks.Open(0, Blocks.hairline(ctx)));   // 一行列表项（以前一个方框）
+        optBar.setPadding(0, dp(8), 0, dp(8));
+        optBar.setMinimumHeight(dp(60));
         optBar.addView(new Icons.IconView(ctx, Icons.Kind.SLIDERS), Blocks.lp(dp(24), dp(24)));
-        LinearLayout ot = Blocks.titled(ctx, "Optimize", "优化机器状态", 16, true);
+        LinearLayout ot = Blocks.titled(ctx, "Optimize", "优化机器状态", 16, false);
         optLabel = (TextView) ot.getChildAt(1);
         LinearLayout.LayoutParams otp = Blocks.weight(1);
         otp.leftMargin = dp(12);
         optBar.addView(ot, otp);
         optHint = Ui.text(ctx, "清后台 · 提速 · 省电", 12, false);
         optBar.addView(optHint);
+        optBar.addView(new Icons.IconView(ctx, Icons.Kind.CHEV_R), Blocks.lp(dp(14), dp(14)));
         optBar.setClickable(true);
         optBar.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { optimize(); } });
         Blocks.fast(optBar);
-        body.addView(optBar, Blocks.gap(ctx, 12));
+        body.addView(optBar, Blocks.gap(ctx, 8));
         optCard = new LinearLayout(ctx);
         optCard.setOrientation(LinearLayout.VERTICAL);
-        optCard.setBackground(Blocks.frame(ctx));
-        optCard.setPadding(dp(12), dp(10), dp(12) + Blocks.shade(ctx), dp(10) + Blocks.shade(ctx));
+        optCard.setBackground(new Blocks.Open(0, Blocks.hairline(ctx)));
+        optCard.setPadding(0, dp(6), 0, dp(10));
         optCard.setVisibility(View.GONE);
         body.addView(optCard, Blocks.gap(ctx, 8));
 
         // 当前应用的显示设置：前台是别的应用时才有（桌面 / 我们自己的页面在前台时收起）
         appBar = new LinearLayout(ctx);
         appBar.setGravity(Gravity.CENTER_VERTICAL);
-        appBar.setBackground(Blocks.plain(ctx));
-        appBar.setPadding(dp(14), dp(6), dp(14), dp(6));
-        appBar.setMinimumHeight(dp(52));
+        appBar.setBackground(new Blocks.Open(0, Blocks.hairline(ctx)));
+        appBar.setPadding(0, dp(8), 0, dp(8));
+        appBar.setMinimumHeight(dp(60));
         appBar.addView(new Icons.IconView(ctx, Icons.Kind.EYE), Blocks.lp(dp(24), dp(24)));
         LinearLayout at = Blocks.titled(ctx, "This app", "当前应用的优化", 16, true);
         LinearLayout.LayoutParams atp = Blocks.weight(1);
@@ -398,11 +413,12 @@ final class BlocksPanel {
         appHint.setEllipsize(TextUtils.TruncateAt.END);
         appHint.setMaxWidth(dp(220));
         appBar.addView(appHint);
+        appBar.addView(new Icons.IconView(ctx, Icons.Kind.CHEV_R), Blocks.lp(dp(14), dp(14)));
         appBar.setClickable(true);
         appBar.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { openAppDisplay(); } });
         Blocks.fast(appBar);
         appBar.setVisibility(View.GONE);
-        body.addView(appBar, Blocks.gap(ctx, 12));
+        body.addView(appBar, Blocks.match());
 
         // 通知：有才显示
         notesBox = group("通知");
@@ -478,6 +494,7 @@ final class BlocksPanel {
             }
             String spec = sb.toString();
             AppProf.save(appPkg, spec);
+            CommunityProf.share(ctx, appPkg, spec);
             AppProf.fg(appPkg);
             String label = appPkg;
             try { label = String.valueOf(ctx.getPackageManager().getApplicationLabel(ctx.getPackageManager().getApplicationInfo(appPkg, 0))); } catch (Throwable ignored) { }
@@ -510,7 +527,7 @@ final class BlocksPanel {
         if (optRunning) return;
         optRunning = true;
         set(optLabel, "正在优化…");
-        set(optHint, "清后台 → 提速 → 省电");
+        set(optHint, "清后台 › 提速 › 省电");
         final long t0 = System.currentTimeMillis();
         Optimizer.run(ctx, Cleaner.foregroundApp(ctx), new Optimizer.Done() { @Override public void done(Optimizer.Result r) {
             optRunning = false;
@@ -538,7 +555,7 @@ final class BlocksPanel {
                 final TextView[] btn = new TextView[1];
                 btn[0] = Blocks.button(ctx, s.action, false, new View.OnClickListener() { @Override public void onClick(View v) {
                     s.act.run();
-                    btn[0].setText("已调整");
+                    btn[0].setText(L.t("已调整"));
                     btn[0].setEnabled(false);
                     seen = null;
                     handler.postDelayed(recheck, 700);
@@ -552,22 +569,63 @@ final class BlocksPanel {
         vis(optCard, true);
     }
 
+    /** 面板里“刷新模式”“屏幕旋转”两组要不要显示（设置 → 桌面外观与面板，#260 KV）。 */
+    static boolean showSection(android.content.Context c, String key) {
+        try { return Store.prefs(c, "home").getBoolean(key, true); } catch (Throwable t) { return true; }
+    }
+
+    /** 面板里的一组（2026-12 重建）：栏目头 + 粗线，下面是内容，没有外框。第一个子控件是标题 TextView（刷新 / 通知会改它的字）。 */
     private LinearLayout group(String title) {
         LinearLayout g = new LinearLayout(ctx);
         g.setOrientation(LinearLayout.VERTICAL);
-        g.setBackground(Blocks.frame(ctx));
-        int st = Blocks.stroke(ctx), sh = Blocks.shade(ctx);
-        g.setPadding(st, st, st + sh, st + sh);
-        g.addView(Blocks.header(ctx, title));
+        g.setBackground(new Blocks.Open(0, 0));
+        g.addView(Blocks.sectionText(ctx, title));
         return g;
+    }
+
+    /** 顶上工具条的一格：图标 + 小字，整格可点（高 64dp）。 */
+    private View navBtn(Icons.Kind k, String label, View.OnClickListener l) {
+        LinearLayout c = new LinearLayout(ctx);
+        c.setOrientation(LinearLayout.VERTICAL);
+        c.setGravity(Gravity.CENTER);
+        c.setPadding(0, dp(10), 0, dp(8));
+        c.setMinimumHeight(dp(64));
+        c.addView(new Icons.IconView(ctx, k), Blocks.lp(dp(24), dp(24)));
+        TextView t = Ui.text(ctx, label, 14, false);   // 第十二轮：常规字重（四个都粗体，一条发黑）
+        t.setGravity(Gravity.CENTER);
+        t.setSingleLine(true);
+        t.setPadding(0, dp(6), 0, 0);
+        c.addView(t, Blocks.match());
+        c.setClickable(true);
+        c.setOnClickListener(l);
+        Blocks.fast(c);
+        return c;
+    }
+
+    private View navSep() {
+        View v = Blocks.vrule(ctx);
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(Blocks.hairline(ctx), ViewGroup.LayoutParams.MATCH_PARENT);
+        p.topMargin = dp(22); p.bottomMargin = dp(22);   // 竖线短一些，只是个分隔的提示
+        v.setLayoutParams(p);
+        return v;
+    }
+
+    /** 分段条的外框（和 Blocks.SegBar 同一个样子）：圆角细框，里面的格子由 paintRefresh / paintRotate 画选中的黑块。 */
+    private static final class SegFrame extends LinearLayout {
+        SegFrame(Context c) {
+            super(c);
+            // 第十二轮：和设置页一样去掉外框，只有选中那一档是一颗黑胶囊（面板上两条长空心胶囊显得笨）
+            int st = Blocks.stroke(c);
+            setPadding(st, st, st, st);
+        }
     }
 
     /** “− 方块条 +”：两边的方块点一下走一格（一格 = 条上的一个方块）。 */
     private LinearLayout levelRow(Icons.Kind lo, Icons.Kind hi, final Blocks.BlockBar bar, final String cmd) {
         LinearLayout r = new LinearLayout(ctx);
         r.setGravity(Gravity.CENTER_VERTICAL);
-        r.setPadding(dp(8), dp(8), dp(8), dp(8));
-        r.addView(stepBox(lo, new View.OnClickListener() { @Override public void onClick(View v) { step(bar, cmd, -1); } }));
+        r.setPadding(0, dp(6), 0, dp(6));
+        r.addView(stepBox(lo, 16, new View.OnClickListener() { @Override public void onClick(View v) { step(bar, cmd, -1); } }));   // 减的一头图标小一号（暖光两头以前一样大）
         LinearLayout.LayoutParams bp = Blocks.weight(1);
         bp.leftMargin = dp(10); bp.rightMargin = dp(10);
         r.addView(bar, bp);
@@ -575,10 +633,10 @@ final class BlocksPanel {
         return r;
     }
 
-    private View stepBox(Icons.Kind k, View.OnClickListener l) {
-        FrameLayout f = new FrameLayout(ctx);
-        f.setBackground(Blocks.plain(ctx));
-        f.addView(new Icons.IconView(ctx, k), new FrameLayout.LayoutParams(dp(24), dp(24), Gravity.CENTER));
+    private View stepBox(Icons.Kind k, View.OnClickListener l) { return stepBox(k, 24, l); }
+    private View stepBox(Icons.Kind k, int sz, View.OnClickListener l) {
+        FrameLayout f = new FrameLayout(ctx);   // 只画图标，不套方框（点按区 48×44dp 不变）
+        f.addView(new Icons.IconView(ctx, k), new FrameLayout.LayoutParams(dp(sz), dp(sz), Gravity.CENTER));
         f.setLayoutParams(Blocks.lp(dp(48), dp(44)));
         f.setClickable(true);
         f.setOnClickListener(l);
@@ -617,11 +675,13 @@ final class BlocksPanel {
         if ("switch".equals(id)) return Icons.Kind.GRID;
         if ("restart".equals(id)) return Icons.Kind.REFRESH;
         if ("rotate".equals(id)) return Icons.Kind.REFRESH;
+        if ("tlock".equals(id)) return Icons.Kind.LOCK;
         return Icons.Kind.POWER;
     }
 
     /** 和经典面板的快捷开关做同样的事（同样的宿主命令和设置键）。 */
     private void action(String id) {
+        if ("tlock".equals(id)) { finish(); Panel.touchLock(ctx); return; }
         if ("wifi".equals(id)) {
             wifiOn = wifiOn == 1 ? 0 : 1;
             lastWifiSetAt = android.os.SystemClock.uptimeMillis();
@@ -651,8 +711,11 @@ final class BlocksPanel {
             handler.postDelayed(new Runnable() { @Override public void run() { HostLink.cmd("clear"); } }, 500);
         }
         else if ("xfer".equals(id)) {
+            // 群里反馈“面板里的手机管理点了没反应”：以前只悄悄开 / 关，不给地址。现在打开后直接进手机管理页（地址、PIN、二维码），关掉时提示一句
             Transfer t = Transfer.get(ctx);
-            if (t.running()) t.stop(); else if (!t.start()) VeraToast.show(ctx, "传输没打开：" + t.lastError());
+            if (t.running()) { t.stop(); VeraToast.show(ctx, "已关闭手机管理"); }
+            else if (!t.start()) VeraToast.show(ctx, "手机管理没打开：" + t.lastError());
+            else { HostLink.cmd("status"); finish(); ctx.startActivity(new android.content.Intent(ctx, TransferActivity.class).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)); return; }
             HostLink.cmd("status");
             paintTiles();
         }
@@ -668,9 +731,7 @@ final class BlocksPanel {
         else if ("switch".equals(id)) { start(new Intent(ctx, SwitcherActivity.class)); finish(); }
         else if ("restart".equals(id)) { HostLink.cmd("restart"); finish(); }
         else if ("rotate".equals(id)) {
-            int next = 0;
-            for (int i = 0; i < ROT_VALS.length; i++) if (ROT_VALS[i].equals(rotMode)) { next = (i + 1) % ROT_VALS.length; break; }
-            pickRotate(next);
+            pickRotate(BlocksSettings.quickRotateNext(ctx, rotMode));   // 竖屏 ↔ 上次用的横屏（#259）
         }
         else if ("stop".equals(id)) HostLink.cmd("stop");
         else if ("clean".equals(id)) { String prev = Cleaner.foregroundApp(ctx); finish(); Panel.cleanNow(ctx, prev); }
@@ -751,7 +812,7 @@ final class BlocksPanel {
         if (attached) { try { wm.removeViewImmediate(root); } catch (Throwable ignored) { } attached = false; }
     }
 
-    private static void set(TextView v, String t) { if (v != null && !t.contentEquals(v.getText())) v.setText(t); }
+    private static void set(TextView v, String t) { t = L.t(t); if (v != null && !t.contentEquals(v.getText())) v.setText(t); }
     private static void vis(View v, boolean on) { if (v != null && (v.getVisibility() == View.VISIBLE) != on) v.setVisibility(on ? View.VISIBLE : View.GONE); }
 
     /** 只读状态 / 设置文件；内容没变且不在防回跳窗口内就直接返回（不用 1 秒精度的 lastModified 捷径，避免同秒 status_patch 漏刷新）。 */
@@ -770,7 +831,7 @@ final class BlocksPanel {
         seen = guarded ? null : key;
         set(clock, Ui.clock(ctx));
         StringBuilder sb = new StringBuilder();
-        sb.append(new SimpleDateFormat("M月d日 EEE", Locale.CHINA).format(new Date()));
+        sb.append(L.dateFormat("M月d日 EEE").format(new Date()));
         if (st.get("battery") != null) {
             sb.append("  ·  电量 ").append(st.get("battery")).append("%");
             if ("1".equals(st.get("charging"))) sb.append(" 充电中");
@@ -797,7 +858,8 @@ final class BlocksPanel {
         lightfOn = Math.max(0, Math.min(3, HostLink.num(cfg, "KFB_LIGHTF", 0)));
         if (lightfOn > 0) Panel.lightfLast = lightfOn;
         boolean hasSmooth = cfg.containsKey("KFB_SMOOTH");
-        vis(refreshBox, hasSmooth);
+        vis(refreshBox, hasSmooth && showSection(ctx, "panel_refresh"));
+        vis(rotBox, showSection(ctx, "panel_rotate"));   // 面板留在后台时设置里关掉也要跟着藏（群反馈：关了仍显示）
         if (hasSmooth && nowMs - lastRefreshSetAt > 3000L) {
             globalSmoothMode = HostLink.num(cfg, "KFB_SMOOTH", 2);
             if (appPkg == null || !appHasSmooth) {
@@ -859,8 +921,9 @@ final class BlocksPanel {
             TextView b = rotBtns[i];
             if (b == null) continue;
             boolean on = ROT_VALS[i].equals(rotMode);
-            b.setBackground(on ? Blocks.plainFilled(ctx) : Blocks.plain(ctx));
+            b.setBackground(on ? new Blocks.Knob(ctx) : null);
             b.setTextColor(on ? Color.WHITE : Color.BLACK);
+            Fonts.apply(b, on);
         }
     }
 
@@ -869,8 +932,9 @@ final class BlocksPanel {
             TextView b = refreshBtns[i];
             if (b == null) continue;
             boolean on = (smoothMode == REFRESH_VALS[i]);
-            b.setBackground(on ? Blocks.plainFilled(ctx) : Blocks.plain(ctx));
+            b.setBackground(on ? new Blocks.Knob(ctx) : null);
             b.setTextColor(on ? Color.WHITE : Color.BLACK);
+            Fonts.apply(b, on);
         }
     }
 

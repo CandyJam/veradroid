@@ -129,6 +129,20 @@ final class SysUpdate {
     }
 
     /** 点分版本号：a 比 b 新。 */
+    /** "2.0.102" → "2.0."：同一条版本线。 */
+    static String series(String v) {
+        int k = v == null ? -1 : v.lastIndexOf('.');
+        return k > 0 ? v.substring(0, k + 1) : String.valueOf(v);
+    }
+
+    /** 最后一段减 n（不小于 0）："2.0.102", 6 → "2.0.96"。 */
+    static String older(String v, int n) {
+        try {
+            int k = v.lastIndexOf('.');
+            return v.substring(0, k + 1) + Math.max(0, Integer.parseInt(v.substring(k + 1)) - n);
+        } catch (Throwable t) { return "0"; }
+    }
+
     static boolean newer(String a, String b) {
         String[] x = a.split("\\."), y = b.split("\\.");
         for (int i = 0; i < Math.max(x.length, y.length); i++) {
@@ -238,18 +252,26 @@ final class SysUpdate {
             if (icVer.length() > 0 && (famVer.length() == 0 || !newer(famVer, icVer))) i.latest = icVer;
             else i.latest = famVer;
             if (i.latest.length() == 0) { i.error = "服务器没有给出版本号"; return i; }
-            if (i.current != null && !newer(i.latest, i.current)) return i;
             if (i.current == null) return i;   // 老宿主不报版本：只能给出最新版本号
+            // 已是最新：也把最近几版改了什么拉下来（群里常问“更新了什么”，以前这里只说版本号）
+            boolean upToDate = !newer(i.latest, i.current);
             try {
-                String cl = get(ctx, appendAuth(base() + "/api/changelog?line=" + i.line + "&since=" + java.net.URLEncoder.encode(i.current, "UTF-8"), ctx));
+                String since = upToDate ? older(i.current, 6) : i.current;
+                String cl = get(ctx, appendAuth(base() + "/api/changelog?line=" + i.line + "&since=" + java.net.URLEncoder.encode(since, "UTF-8"), ctx));
                 if (cl != null) {
                     JSONArray a = new JSONObject(cl).optJSONArray("entries");
                     if (a != null) {
                         i.entries = new ArrayList<JSONObject>();
+                        String pre = series(i.current);
                         for (int k = 0; k < a.length(); k++) {
                             JSONObject e = a.optJSONObject(k);
-                            if (e != null && !newer(e.optString("version", "0"), i.latest)) i.entries.add(e);
+                            if (e == null) continue;
+                            String v = e.optString("version", "0");
+                            // 服务器按版本号比大小，三条线的条目混在一起（2.0.x / 2.10.x / 0.9.x）：只留本机这条线的
+                            if (!series(v).equals(pre)) continue;
+                            if (!newer(v, i.latest)) i.entries.add(e);
                         }
+                        if (upToDate && i.entries.size() > 5) i.entries = new ArrayList<JSONObject>(i.entries.subList(0, 5));
                     }
                 }
             } catch (Throwable ignored) { }
@@ -294,7 +316,16 @@ final class SysUpdate {
                     VeraToast.show(a, i.error); return;
                 }
                 if (i.current != null && !newer(i.latest, i.current)) {
-                    new VeraDialog.Builder(a).title("已是最新版本").message("现在装的是 " + i.current + "，服务器上最新的也是 " + i.latest + "。").positive("好", null).show();
+                    StringBuilder m = new StringBuilder("现在装的是 " + i.current + "，服务器上最新的也是 " + i.latest + "。");
+                    if (i.entries != null && !i.entries.isEmpty()) {
+                        m.append("\n\n最近更新了：");
+                        for (JSONObject e : i.entries) {
+                            m.append("\n\n").append(e.optString("version")).append("  ").append(e.optString("title"));
+                            JSONArray it = e.optJSONArray("items");
+                            if (it != null) for (int k = 0; k < it.length(); k++) m.append("\n· ").append(it.optString(k));
+                        }
+                    }
+                    new VeraDialog.Builder(a).title("已是最新版本").message(m.toString()).positive("好", null).show();
                     return;
                 }
                 show(a, i);
@@ -341,7 +372,16 @@ final class SysUpdate {
         }
         box.addView(text(a, "更新时会短暂退出 Android；数据、书架、绑定账号都保留。有增量补丁时只下载变了的部分。", 13, false, 14));
         // 更新前备份关着（设置 → 设备与更新 → 更新前备份）：更新前说清楚
-        if (BackupActivity.off()) box.addView(text(a, "更新前备份已关闭：这次不备份，更新出问题时无法恢复。可以在 设置 → 设备与更新 → 更新前备份 里打开。", 15, true, 10));
+        if (BackupActivity.off()) box.addView(text(a, "更新前备份已关闭：这次不备份，更新出问题时无法恢复。可以在 设置 › 设备与更新 › 更新前备份 里打开。", 15, true, 10));
+        else {   // 群反馈：每次更新备份书库都很久、事先不知道能改 —— 在这里直接说并能点开改（最多备份 1 分钟，超时自动改轻量）
+            TextView bk = text(a, "更新前备份：" + BackupActivity.MODE_L[BackupActivity.mode()] + "（最多 1 分钟）。嫌慢点这里改成“只备份设置和阅读进度” ›", 14, false, 10);
+            bk.setOnClickListener(new View.OnClickListener() { @Override public void onClick(final View v) {
+                BackupActivity.choose(a, new Runnable() { @Override public void run() {
+                    ((TextView) v).setText(L.t("更新前备份：" + BackupActivity.MODE_L[BackupActivity.mode()] + "（点这里再改 ›）"));
+                } });
+            } });
+            box.addView(bk);
+        }
         // 更新内容放在固定高度的一块里一页一页翻（划动或点“上一页 / 下一页”），“更新 / 以后再说”一直在下面看得见
         LinearLayout wrap = new LinearLayout(a);
         wrap.setOrientation(LinearLayout.VERTICAL);
@@ -355,7 +395,7 @@ final class SysUpdate {
         pg.setGravity(android.view.Gravity.CENTER);
         final Runnable label = new Runnable() { @Override public void run() {
             int n = sv.pages();
-            pg.setText(n > 1 ? sv.currentPage() + " / " + n + " 页" : "");
+            pg.setText(L.t(n > 1 ? sv.currentPage() + " / " + n + " 页" : ""));
         } };
         nav.addView(Ui.button(a, "上一页", 15, false, new View.OnClickListener() { @Override public void onClick(View v) { if (sv.page(-1)) sv.firePage(); } }));
         nav.addView(pg, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1));
@@ -403,7 +443,7 @@ final class SysUpdate {
         LinearLayout box = new LinearLayout(a);
         box.setOrientation(LinearLayout.VERTICAL);
         box.addView(text(a, (latest == null ? "系统更新" : "更新到 " + latest) + "：先在后台下载和核对（网速慢时要十几分钟，这期间可以照常用），"
-            + "都好了才退出 Android 安装，装完自动回来。关掉这个窗口不影响更新，进度也可以在 设置 → 设备与关于 里看。", 15, false, 0));
+            + "都好了才退出 Android 安装，装完自动回来。关掉这个窗口不影响更新，进度也可以在 设置 › 设备与关于 里看。", 15, false, 0));
         final TextView waitHint = text(a, "正在通知宿主开始更新，请稍候…", 15, true, 12);
         box.addView(waitHint);
         final long minTimeSec = latest != null ? System.currentTimeMillis() / 1000L : 0L;
@@ -418,7 +458,7 @@ final class SysUpdate {
                     return;
                 }
                 if (android.os.SystemClock.uptimeMillis() - startAt >= 15000L) {
-                    waitHint.setText("超过 15 秒未收到宿主响应：请尝试重启 VeraDroid 或检查网络连接后再试。");
+                    waitHint.setText(L.t("超过 15 秒未收到宿主响应：请尝试重启 VeraDroid 或检查网络连接后再试。"));
                     waitHint.setVisibility(View.VISIBLE);
                     h.postDelayed(this, 1000L);
                     return;
@@ -438,6 +478,34 @@ final class SysUpdate {
         t.setTextColor(Color.BLACK);
         t.setPadding(0, Ui.dp(a, topDp), 0, 0);
         return t;
+    }
+
+    // ------------------------------------------------------------------ 回到上一版（宿主 rollback.sh）
+
+    /** 能回到哪个版本：宿主开机完成后写 ctl/rollback.avail（更新后旧版保留一天）；没有就是 null */
+    static String rollbackTo() {
+        String v = HostLink.kv(HostLink.CTL + "rollback.avail").get("to");
+        return v == null || !v.matches("[0-9A-Za-z._-]{1,40}") ? null : v;
+    }
+
+    static void rollbackDialog(final Activity a) {
+        final String to = rollbackTo();
+        if (to == null) {
+            new VeraDialog.Builder(a).title("回到上一版")
+                .message("现在没有可以回去的旧版本。\n更新后旧版本只保留一天（新版本正常用满一天后清掉）；Kindle 自带存储较小的机型（KT5、KT6、PW5）更新时不保留旧版本。\n需要的话可以用旧版本的离线包重新安装。")
+                .positive("知道了", null).show();
+            return;
+        }
+        String cur = current();
+        new VeraDialog.Builder(a).title("回到上一版")
+            .message("从 " + (cur == null ? "现在的版本" : cur) + " 回到 " + to + "。\n\n· 只换回系统程序，书、应用和应用里的数据都不动。\n· VeraDroid 会重新启动，第一次开机要重新优化应用，可能要几分钟。\n· 自动更新会改成“只提醒”，免得马上又装回去；以后可以在这里改回来。")
+            .negative("取消", null)
+            .positive("回到 " + to, new Runnable() {
+                @Override public void run() {
+                    VeraToast.show(a, "正在回到 " + to + "，VeraDroid 马上重新启动…");
+                    HostLink.cmd("rollback");
+                }
+            }).show();
     }
 
     // ------------------------------------------------------------------ 设置：自动更新（宿主的 $VD/autoupdate）

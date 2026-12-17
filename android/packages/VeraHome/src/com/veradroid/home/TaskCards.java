@@ -91,7 +91,7 @@ final class TaskCards {
             for (int i = 0; i < s.length; i++) if (s[i].equals(cur)) { curIdx = i; break; }
         }
         for (int i = 0; i < s.length; i++) {
-            if (i > 0) b.append("  →  ");
+            if (i > 0) b.append("  ›  ");
             boolean isCur = !finished && i == curIdx;
             int st = b.length();
             if (isCur) {
@@ -109,7 +109,7 @@ final class TaskCards {
 
     static void set(TextView t, CharSequence s) {
         CharSequence o = t.getText();
-        if (o == null || !o.toString().equals(s == null ? "" : s.toString())) t.setText(s);
+        s = L.t(s); if (o == null || !o.toString().equals(s == null ? "" : s.toString())) t.setText(s);
         int v = s == null || s.length() == 0 ? View.GONE : View.VISIBLE;
         if (t.getVisibility() != v) t.setVisibility(v);
     }
@@ -135,10 +135,12 @@ final class TaskCards {
             super(c);
             this.file = file;
             setOrientation(VERTICAL);
-            setBackground(Blocks.frame(c));
-            int st = Blocks.stroke(c), sh = Blocks.shade(c);
-            setPadding(st, st, st + sh, st + sh);
-            head = Blocks.header(c, "");
+            // 第十二轮：不再是一个黑框卡片（框 + 粗体标题条），改成和提示一样的左边一道竖线 + 字距小标题，进度条照旧
+            setBackground(new Blocks.LeftBar(Math.max(3, Ui.dp(c, 2))));
+            setPadding(Ui.dp(c, 8), 0, 0, 0);
+            head = Ui.text(c, "", 13, false);
+            Blocks.label(head);
+            head.setPadding(Ui.dp(c, compact ? 10 : 14), Ui.dp(c, 6), 0, 0);
             addView(head, Blocks.match());
             LinearLayout in = new LinearLayout(c);
             in.setOrientation(VERTICAL);
@@ -153,7 +155,7 @@ final class TaskCards {
             in.addView(r0, Blocks.match());
             LinearLayout r1 = new LinearLayout(c);
             r1.setGravity(Gravity.CENTER_VERTICAL);
-            title = Ui.text(c, "", compact ? 17 : 22, true);
+            title = Ui.text(c, "", compact ? 17 : 22, false);
             r1.addView(title, Blocks.weight(1));
             pct = Ui.text(c, "", compact ? 18 : 26, true);
             r1.addView(pct);
@@ -163,7 +165,7 @@ final class TaskCards {
             bar.setMax(100);
             LinearLayout.LayoutParams bp = Blocks.match(); bp.topMargin = Ui.dp(c, 6);
             in.addView(bar, bp);
-            l1 = Ui.text(c, "", compact ? 14 : 16, true);
+            l1 = Ui.text(c, "", compact ? 14 : 16, false);
             l1.setPadding(0, Ui.dp(c, 6), 0, 0);
             in.addView(l1, Blocks.match());
             l2 = Ui.text(c, "", compact ? 12 : 14, false);
@@ -420,7 +422,7 @@ final class TaskCards {
                     HostLink.cmd("netdiag");
                     set(head, "网络诊断 · 正在检查");
                     set(title, "正在检查…");
-                    set(l1, "Wi-Fi → 域名解析 → 服务器 → 下载速度，大约 20 秒");
+                    set(l1, "Wi-Fi › 域名解析 › 服务器 › 下载速度，大约 20 秒");
                     set(l2, "");
                 }
             });

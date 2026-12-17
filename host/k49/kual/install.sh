@@ -46,11 +46,12 @@ if [ "$(id -u 2>/dev/null)" != 0 ] && [ -z "${VD_SU_TRIED:-}" ]; then
     case "$mode" in online|offline|experimental) ;; *) fail "未知的菜单项：$mode" "Unknown menu item: $mode" ;; esac
     SELF=$0
     case "$SELF" in /*) ;; *) SELF="$(pwd)/$SELF" ;; esac
-    for su in /var/local/kmc/bin/su /usr/bin/su /bin/su; do
+    # 先找真能给 root 的 su（su -c 'id -u' 得 0），再 exec 过去只跑一次：以前 `su -c ... && exit 0`，安装失败（非 0）也会换下一个 su 再装一遍
+    for su in /var/local/mkk/su /var/local/kmc/bin/su /var/local/kmc/kindlehf/bin/su /usr/bin/su /bin/su; do
         [ -x "$su" ] || continue
+        [ "$("$su" -c 'id -u' </dev/null 2>/dev/null)" = 0 ] || { echo "KUAL install.sh: $su does not work here"; continue; }
         echo "KUAL install.sh: not root (uid=$(id -u 2>/dev/null)), retrying through $su"
-        "$su" -c "VD_SU_TRIED=1 VD_INSTALL_BG=${VD_INSTALL_BG:-} sh '$SELF' '$mode'" </dev/null && exit 0
-        echo "KUAL install.sh: $su failed (rc $?)"
+        exec "$su" -c "VD_SU_TRIED=1 VD_INSTALL_BG=${VD_INSTALL_BG:-} sh '$SELF' '$mode'" </dev/null
     done
 fi
 [ "$(id -u 2>/dev/null)" = 0 ] || fail "VeraDroid：需要越狱后的 root 权限" "VeraDroid: needs root (is the jailbreak active?)"
@@ -116,9 +117,15 @@ say "VeraDroid：正在下载安装器…" "VeraDroid: downloading the installer
 # A private file per run: a second tap (or a library installer) used to truncate the very file the first run was still reading;
 # a stalled connection hung forever, and a captive-portal page was executed as shell.
 BSF=/tmp/vd-bootstrap.$$.sh; rm -f "$BSF"
-curl -fsSL --retry 3 --connect-timeout 20 --max-time 180 -o "$BSF" "$BS_URL?t=$(date +%s)" \
-    && [ -s "$BSF" ] && sh -n "$BSF" 2>/dev/null \
-    || { rm -f "$BSF"; fail "VeraDroid：连不上服务器，请检查 Wi-Fi；国内网络可改用离线整包" "VeraDroid: cannot reach the server (Wi-Fi?)"; }
+# 主站下不来再试国内镜像 dl.wenjin.jp（同书库脚本 VeraDroid-Experimental.sh / VeraDroid-Legacy.sh 的 BS_ALT；以前 KUAL 只试主站）
+BS_ALT="https://dl.wenjin.jp${BS_URL#"$BASE"}"
+bs_ok=
+for u in "$BS_URL" "$BS_ALT"; do
+    rm -f "$BSF"
+    curl -fsSL --retry 2 --connect-timeout 20 --max-time 180 -o "$BSF" "$u?t=$(date +%s)" && [ -s "$BSF" ] && sh -n "$BSF" 2>/dev/null && { bs_ok=1; break; }
+    echo "installer download failed or truncated from $u"
+done
+[ -n "$bs_ok" ] || { rm -f "$BSF"; fail "VeraDroid：连不上服务器，请检查 Wi-Fi；国内网络可改用离线整包" "VeraDroid: cannot reach the server (Wi-Fi?)"; }
 sh "$BSF"
 rc=$?
 rm -f "$BSF"

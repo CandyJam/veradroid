@@ -42,6 +42,7 @@ public class JournalActivity extends Activity {
     private LinearLayout tabRow;
     private PagedBox body;
     private TextView pager;
+    private Blocks.Pager bpager;
     private final Handler ui = new Handler();
 
     @Override protected void onCreate(Bundle b) {
@@ -62,8 +63,13 @@ public class JournalActivity extends Activity {
 
         tabRow = new LinearLayout(this);
         tabRow.setOrientation(LinearLayout.HORIZONTAL);
+        if (Blocks.on(this)) {   // 第十七轮：分栏是一排文字标签（当前的粗体 + 下划线），下面一条细线；不再是黑底方块 + 2dp 粗线
+            page.addView(tabRow, Blocks.match());
+            page.addView(Blocks.hair(this));
+        } else {
         page.addView(tabRow, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)));
         page.addView(Ui.rule(this, dp(2), Color.BLACK));
+        }
 
         body = new PagedBox(this);
         body.setOrientation(LinearLayout.VERTICAL);
@@ -89,6 +95,12 @@ public class JournalActivity extends Activity {
         }), new LinearLayout.LayoutParams(dp(64), ViewGroup.LayoutParams.WRAP_CONTENT));
         page.addView(actions);
         Blocks.restyle(this, page, title, actions, "Reading journal");
+        if (Blocks.on(this)) {   // 方块风格：底部“‹ 页码 ›”换成和别的页面一样的翻页条
+            int at = page.indexOfChild(actions);
+            page.removeView(actions);
+            bpager = new Blocks.Pager(this, new Blocks.Pager.Listener() { @Override public void onPage(int dir) { turn(dir); } });
+            if (at >= 0) page.addView(bpager, at, Blocks.gap(this, 8));
+        }
         Journal.check(getApplicationContext());
         render();
         // 同一账号多设备互通开着：进来时同步一次（成就、读书票、阅读日历），回来后重画
@@ -134,8 +146,18 @@ public class JournalActivity extends Activity {
             final int t = i;
             TextView tv = Ui.text(this, TABS[i], 18, i == tab);
             tv.setGravity(Gravity.CENTER);
-            if (i == tab) { tv.setBackgroundColor(Color.BLACK); tv.setTextColor(Color.WHITE); }
             tv.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) { setTab(t); } });
+            if (Blocks.on(this)) {
+                tv.setTextSize(Ui.textSp(17) * Ui.uiScale(this));
+                tv.setPadding(0, dp(10), 0, dp(12));
+                if (i == tab) tv.setBackground(new Blocks.SegBar.Underline(this));
+                Blocks.fast(tv);
+                LinearLayout.LayoutParams tl = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                tl.rightMargin = dp(28);
+                tabRow.addView(tv, tl);
+                continue;
+            }
+            if (i == tab) { tv.setBackgroundColor(Color.BLACK); tv.setTextColor(Color.WHITE); }
             tabRow.addView(tv, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1));
         }
         body.removeAllViews();
@@ -146,8 +168,12 @@ public class JournalActivity extends Activity {
             case T_BADGE: badges(); break;
             default: tickets(); break;
         }
-        if (tab == T_CAL) pager.setText(monthOffset == 0 ? "本月" : (-monthOffset) + " 月前");
+        if (tab == T_CAL) pager.setText(L.t(monthOffset == 0 ? "本月" : (-monthOffset) + " 月前"));
         else pager.setText(pageCount > 1 ? (pageNo + 1) + " / " + pageCount : "");
+        if (bpager != null) {
+            if (tab == T_CAL) bpager.label(monthOffset == 0 ? "本月" : (-monthOffset) + " 月前", monthOffset < 0, true);   // ‹ 往本月走、› 往前翻
+            else bpager.set(pageNo + 1, Math.max(1, pageCount));
+        }
     }
 
     // ------------------------------------------------------------------ 概览
@@ -179,27 +205,34 @@ public class JournalActivity extends Activity {
         t.setPadding(0, dp(14), 0, 0);
         body.addView(t);
         final boolean auto = Journal.autoSaver(this);
-        android.widget.Button sv = Ui.button(this, auto ? "屏保自动用今日日票：开" : "屏保自动用今日日票：关", 15, auto, new View.OnClickListener() {
-            @Override public void onClick(View v) {
-                boolean on = !Journal.autoSaver(JournalActivity.this);
+        // 开关一律用开关控件（以前是一个写着“：开 / ：关”的长按钮）
+        LinearLayout sr = new LinearLayout(this);
+        sr.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout sc = new LinearLayout(this);
+        sc.setOrientation(LinearLayout.VERTICAL);
+        sc.addView(Ui.text(this, "屏保自动用今日日票", Blocks.on(this) ? 17 : 16, !Blocks.on(this)));
+        sc.addView(Ui.text(this, "休眠屏保换成今天的阅读日票，读一段会自动更新", 13, false));
+        sr.addView(sc, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        sr.addView(Ui.switchView(this, auto, new Icons.Toggle.Listener() {
+            @Override public void onToggle(boolean on) {
                 Journal.setAutoSaver(JournalActivity.this, on);
-                VeraToast.show(JournalActivity.this, on ? "已打开：今天的阅读日票放进了屏保图片，读一段会自动更新（屏保设置里选“我的图片”）" : "已关闭，屏保里的今日日票已移除");
-                render();
+                VeraToast.show(JournalActivity.this, on ? "已打开：休眠屏保改成今天的阅读日票，读一段会自动更新" : "已关闭，屏保恢复成原来的设置");
             }
-        });
+        }));
         LinearLayout.LayoutParams svl = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         svl.topMargin = dp(16);
-        body.addView(sv, svl);
+        body.addView(sr, svl);
         int nd = Journal.p(this).getInt("o.devices", 0);
         String syncLine = Stats.syncEnabled(this)
-            ? (nd > 1 ? "已和同一账号的 " + (nd - 1) + " 台设备互通：成就、读书票、日历都是合起来的。网页 veradroid.wenjin.jp → 个人中心 → 阅读档案 也能看。" : "多设备互通已开：同一账号的其它 Kindle 同步后会合在一起，网页“阅读档案”也能看。")
-            : "想让多台 Kindle 的成就和读书票合在一起、在网页上看：设置 → 使用统计 → 绑定账号并打开“多设备互通”。";
+            ? (nd > 1 ? "已和同一账号的 " + (nd - 1) + " 台设备互通：成就、读书票、日历都是合起来的。网页 veradroid.wenjin.jp › 个人中心 › 阅读档案 也能看。" : "多设备互通已开：同一账号的其它 Kindle 同步后会合在一起，网页“阅读档案”也能看。")
+            : "想让多台 Kindle 的成就和读书票合在一起、在网页上看：设置 › 使用统计 › 绑定账号并打开“多设备互通”。";
+        if (Blocks.on(this) && !Stats.syncEnabled(this)) return;   // 第十七轮：方块风格不再在页尾堆两段说明（互通的入口在“使用统计”里）
         TextView syn = Ui.text(this, syncLine, 14, false);
-        syn.setTextColor(Color.DKGRAY);
+        syn.setTextColor(Color.BLACK);
         syn.setPadding(0, dp(10), 0, 0);
         body.addView(syn);
         TextView note = Ui.text(this, "读完一本书（读到最后一页，或在书库里标为已读）会得到一张读书票。", 14, false);
-        note.setTextColor(Color.DKGRAY);
+        note.setTextColor(Color.BLACK);
         note.setPadding(0, dp(8), 0, 0);
         body.addView(note);
     }
@@ -208,10 +241,12 @@ public class JournalActivity extends Activity {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setGravity(Gravity.CENTER_HORIZONTAL);
-        TextView v = Ui.text(this, value, 40, true);
+        boolean blk = Blocks.on(this);
+        TextView v = Ui.text(this, value, blk ? 44 : 40, !blk);
         v.setGravity(Gravity.CENTER);
+        if (blk) Fonts.title(v);   // 第十七轮：数字用宋体 / Bookerly 常规（和首页“今日阅读”、存储页的大数字一致；Bookerly 的数字本来就是低反差的，看着像黑体，第二十轮查过是对的）
         TextView l = Ui.text(this, label, 14, false);
-        l.setTextColor(Color.DKGRAY);
+        l.setTextColor(Color.BLACK);
         l.setGravity(Gravity.CENTER);
         box.addView(v);
         box.addView(l);
@@ -239,18 +274,26 @@ public class JournalActivity extends Activity {
             p.setTextSize(txt);
             p.setTextAlign(Paint.Align.CENTER);
             float colW = w / 7f, barW = colW * 0.5f, top = txt + dp(4), bottom = h - txt - dp(6);
-            p.setColor(Color.LTGRAY);
-            p.setStrokeWidth(dp(1));
-            cv.drawLine(0, bottom, w, bottom, p);
+            p.setColor(Color.BLACK);
+            p.setStyle(Paint.Style.FILL);   // 整数坐标上画实心条：1 像素线落在小数坐标上会被抗锯齿摊成两行灰点
+            cv.drawRect(0, (int) bottom, w, (int) bottom + Blocks.hairline(getContext()), p);
             for (int i = 0; i < 7; i++) {
                 float cx = colW * i + colW / 2;
                 float bh = (bottom - top) * m[i] / max;
-                p.setStyle(Paint.Style.FILL);
-                p.setColor(m[i] >= Journal.MIN_DAY_MIN ? Color.BLACK : Color.GRAY);
-                if (m[i] > 0) cv.drawRect(cx - barW / 2, bottom - Math.max(dp(2), bh), cx + barW / 2, bottom, p);
+                // 够一天（≥ MIN_DAY_MIN 分钟）= 实心黑柱；不够 = 空心框柱（纯黑白，不用灰）
+                boolean full = m[i] >= Journal.MIN_DAY_MIN;
+                p.setStyle(full ? Paint.Style.FILL : Paint.Style.STROKE);
+                p.setStrokeWidth(Blocks.stroke(getContext()));
                 p.setColor(Color.BLACK);
+                if (m[i] > 0) cv.drawRect(cx - barW / 2, bottom - Math.max(dp(2), bh), cx + barW / 2, bottom, p);
+                p.setStyle(Paint.Style.FILL);
                 if (m[i] > 0) cv.drawText(String.valueOf(m[i]), cx, bottom - Math.max(dp(2), bh) - dp(4), p);
-                cv.drawText(lab[i], cx, h - dp(2), p);
+                cv.drawText(L.t(lab[i]), cx, h - dp(2), p);
+            }
+            int sum = 0; for (int v : m) sum += v;
+            if (sum == 0) {   // 第二十三轮：一周都没读时图表区是一大块空白，中间写一句话，说明这里会出现什么
+                p.setTextSize(dp(16));
+                cv.drawText(L.t("这 7 天还没有阅读记录，读一会儿这里就有柱子"), w / 2f, (top + bottom) / 2f + dp(6), p);
             }
         }
     }
@@ -274,7 +317,7 @@ public class JournalActivity extends Activity {
             total += m; if (m >= Journal.MIN_DAY_MIN) days++;
             c2.add(Calendar.DAY_OF_MONTH, 1);
         }
-        TextView sum = Ui.text(this, "这个月读了 " + days + " 天，共 " + Journal.fmtDur(total * 60000L) + "。格子越黑读得越久；左右划动换月份。", 15, false);
+        TextView sum = Ui.text(this, "这个月读了 " + days + " 天，共 " + Journal.fmtDur(total * 60000L) + "。读满 " + Journal.MIN_DAY_MIN + " 分钟底下一条黑带，满一小时整格涂黑；左右划动换月份。", 15, false);
         sum.setPadding(0, dp(8), 0, 0);
         body.addView(sum);
     }
@@ -290,8 +333,8 @@ public class JournalActivity extends Activity {
             float cw = w / 7f, ch = Math.min(cw, (h - headH) / 6f);
             p.setTextAlign(Paint.Align.CENTER);
             p.setTextSize(dp(14));
-            p.setColor(Color.DKGRAY);
-            for (int i = 0; i < 7; i++) cv.drawText(wk[i], cw * i + cw / 2, dp(18), p);
+            p.setColor(Color.BLACK);
+            for (int i = 0; i < 7; i++) cv.drawText(L.t(wk[i]), cw * i + cw / 2, dp(18), p);
             int lead = first.get(Calendar.DAY_OF_WEEK) - 1;
             int n = first.getActualMaximum(Calendar.DAY_OF_MONTH);
             Calendar d = (Calendar) first.clone();
@@ -301,20 +344,33 @@ public class JournalActivity extends Activity {
                 float x = cw * col, yy = headH + ch * row, pad = dp(3);
                 String key = Journal.day(d.getTimeInMillis());
                 int m = Journal.minutes(getContext(), key);
-                int shade = m <= 0 ? 255 : m < Journal.MIN_DAY_MIN ? 225 : m < 30 ? 170 : m < 60 ? 110 : m < 120 ? 55 : 0;
+                // 第三十轮：不再用五级灰度（墨水屏上灰阶发脏，也违背纯黑白）。读满一天：底下一条黑带，里面白字写分钟；
+                // 读够一小时：整格涂黑。没读满的只写分钟数。
+                boolean full = m >= 60, band = !full && m >= Journal.MIN_DAY_MIN;
+                RectF r = new RectF(Math.round(x + pad) + 0.5f, Math.round(yy + pad) + 0.5f, Math.round(x + cw - pad) - 0.5f, Math.round(yy + ch - pad) - 0.5f);   // 对齐像素中心，1 像素框不发灰
                 p.setStyle(Paint.Style.FILL);
-                p.setColor(Color.rgb(shade, shade, shade));
-                RectF r = new RectF(x + pad, yy + pad, x + cw - pad, yy + ch - pad);
+                p.setColor(full ? Color.BLACK : Color.WHITE);
                 cv.drawRoundRect(r, dp(4), dp(4), p);
+                float bandTop = Math.round(r.bottom - dp(20));
+                if (band) {
+                    p.setColor(Color.BLACK);
+                    cv.save(); cv.clipRect(r.left, bandTop, r.right + 1, r.bottom + 1);
+                    cv.drawRoundRect(r, dp(4), dp(4), p);
+                    cv.restore();
+                }
                 p.setStyle(Paint.Style.STROKE);
-                p.setStrokeWidth(key.equals(today) ? dp(3) : dp(1));
-                p.setColor(key.equals(today) ? Color.BLACK : Color.LTGRAY);
+                p.setStrokeWidth(key.equals(today) ? dp(3) : Blocks.hairline(getContext()));
+                p.setColor(Color.BLACK);
                 cv.drawRoundRect(r, dp(4), dp(4), p);
                 p.setStyle(Paint.Style.FILL);
-                p.setColor(shade < 128 ? Color.WHITE : Color.BLACK);
+                p.setColor(full ? Color.WHITE : Color.BLACK);
                 p.setTextSize(dp(15));
-                cv.drawText(String.valueOf(i + 1), x + cw / 2, yy + ch / 2 - dp(2), p);
-                if (m > 0) { p.setTextSize(dp(11)); cv.drawText(m + "′", x + cw / 2, yy + ch / 2 + dp(14), p); }
+                cv.drawText(String.valueOf(i + 1), x + cw / 2, band ? (yy + pad + bandTop) / 2 + dp(5) : yy + ch / 2 - dp(2), p);
+                if (m > 0) {
+                    p.setTextSize(dp(12));
+                    p.setColor(full || band ? Color.WHITE : Color.BLACK);
+                    cv.drawText(m + "′", x + cw / 2, band ? bandTop + dp(15) : yy + ch / 2 + dp(14), p);
+                }
                 d.add(Calendar.DAY_OF_MONTH, 1);
             }
         }
@@ -353,11 +409,11 @@ public class JournalActivity extends Activity {
         box.addView(new BadgeView(this, b), new LinearLayout.LayoutParams(dp(78), dp(78)));
         TextView n = Ui.text(this, b.name, 15, b.unlocked());
         n.setGravity(Gravity.CENTER);
-        n.setTextColor(b.unlocked() ? Color.BLACK : Color.GRAY);
+        n.setTextColor(Color.BLACK);
         box.addView(n);
         TextView s = Ui.text(this, b.unlocked() ? Journal.fmtDate(b.date) : Math.min(b.have, b.need) + " / " + b.need, 12, false);
         s.setGravity(Gravity.CENTER);
-        s.setTextColor(Color.DKGRAY);
+        s.setTextColor(Color.BLACK);
         box.addView(s);
         box.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) {
             new VeraDialog.Builder(JournalActivity.this).title(b.name)
@@ -396,13 +452,13 @@ public class JournalActivity extends Activity {
                 p.setColor(Color.WHITE);
             } else {
                 p.setStyle(Paint.Style.STROKE);
-                p.setColor(Color.GRAY);
+                p.setColor(Color.BLACK);
                 p.setStrokeWidth(r * 0.05f);
                 p.setPathEffect(new DashPathEffect(new float[] { r * 0.12f, r * 0.1f }, 0));
                 cv.drawCircle(cx, cy, r * 0.85f, p);
                 p.setPathEffect(null);
                 p.setStyle(Paint.Style.FILL);
-                p.setColor(Color.GRAY);
+                p.setColor(Color.BLACK);
             }
             p.setTextAlign(Paint.Align.CENTER);
             p.setTypeface(Typeface.DEFAULT_BOLD);
@@ -427,15 +483,15 @@ public class JournalActivity extends Activity {
         // 顶上两张“随时有”的票：今日日票、本周周票
         LinearLayout top = new LinearLayout(this);
         top.setOrientation(LinearLayout.HORIZONTAL);
-        top.addView(Ui.button(this, "今日日票 ›", 16, true, new View.OnClickListener() {
+        top.addView(Ui.button(this, "今日日票 ›", 16, false, new View.OnClickListener() {
             @Override public void onClick(View v) { artKind = TicketArt.K_DAY; render(); } }), new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         LinearLayout.LayoutParams lp2 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
         lp2.leftMargin = dp(8);
-        top.addView(Ui.button(this, "本周周票 ›", 16, true, new View.OnClickListener() {
+        top.addView(Ui.button(this, "本周周票 ›", 16, false, new View.OnClickListener() {
             @Override public void onClick(View v) { artKind = TicketArt.K_WEEK; render(); } }), lp2);
         body.addView(top);
         if (all.isEmpty()) {
-            TextView t = Ui.text(this, "还没有读完的书。\n\n读完一本书（在内置阅读器里读到最后一页，或在书库里长按书 → 标为已读），会得到一张读完票：印着书名、读书起止日期、阅读时长、你的评分和第一条划线。", 17, false);
+            TextView t = Ui.text(this, "还没有读完的书。\n\n读完一本书（在内置阅读器里读到最后一页，或在书库里长按书 › 标为已读），会得到一张读完票：印着书名、读书起止日期、阅读时长、你的评分和第一条划线。", 17, false);
             t.setPadding(0, dp(24), 0, 0);
             body.addView(t);
             return;
@@ -469,6 +525,21 @@ public class JournalActivity extends Activity {
         row.addView(Ui.button(this, "存成图片", 15, false, new View.OnClickListener() {
             @Override public void onClick(View v) { saveArt(kind, t, false); }
         }), lp);
+        // 本机发的读书票可以删（社区 #85：翻页器连翻到最后一页，误发了票、多了成就）；别的设备同步来的在那台设备上删
+        if (kind == TicketArt.K_FINISH && t.no > 0 && (t.device == null || t.device.length() == 0)) {
+            LinearLayout.LayoutParams dp2 = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
+            dp2.leftMargin = dp(8);
+            row.addView(Ui.button(this, "删掉这张", 15, false, new View.OnClickListener() {
+                @Override public void onClick(View v) {
+                    new VeraDialog.Builder(JournalActivity.this).title("删掉这张读书票？")
+                        .message("这张《" + t.title + "》的读书票和它带来的成就一起去掉（书的阅读进度不变）。删掉后不能恢复。")
+                        .negative("取消", null).positive("删掉", new Runnable() { @Override public void run() {
+                            Journal.deleteTicket(getApplicationContext(), t);
+                            openTicket = 0; artKind = -1; render();
+                        } }).show();
+                }
+            }), dp2);
+        }
         body.addView(row);
     }
 
@@ -494,7 +565,11 @@ public class JournalActivity extends Activity {
                 FileOutputStream o = new FileOutputStream(f);
                 try { bm.compress(Bitmap.CompressFormat.PNG, 100, o); } finally { o.close(); }
                 f.setReadable(true, false);
-                msg = saver ? "已放进屏保图片（屏保设置里选“我的图片”就会轮到它）" : "已存到 " + f.getPath();
+                if (saver) {   // 直接设成休眠屏保（只用这一张）；以前只放进文件夹，默认“Kindle 自带屏保”时用不到（#220）
+                    Journal.writeSel("mode=one\nfile=sd/" + f.getName() + "\n");
+                    if (Journal.autoSaver(app)) Journal.p(app).edit().putBoolean("auto_saver", false).apply();
+                }
+                msg = saver ? "已设为休眠屏保（屏保设置里可以改回轮换或 Kindle 自带）" : "已存到 " + f.getPath();
             } catch (Throwable e) { msg = "没存成：" + e.getMessage(); }
             final String fm = msg;
             ui.post(new Runnable() { @Override public void run() { VeraToast.show(app, fm); } });
@@ -519,7 +594,11 @@ public class JournalActivity extends Activity {
                 final String p = kind == TicketArt.K_FINISH ? t.path : day != null ? day.path : "";
                 if (p != null && p.length() > 0) new Thread(new Runnable() { @Override public void run() {
                     final Bitmap bm = kind == TicketArt.K_FINISH ? Journal.ticketCover(app, t, 330, 495) : Journal.coverFor(app, p, 330, 495);
-                    if (bm != null) post(new Runnable() { @Override public void run() { cover = bm; if (day != null) day.cover = bm; invalidate(); } });
+                    if (bm != null) post(new Runnable() { @Override public void run() {
+                        cover = bm; if (day != null) day.cover = bm; invalidate();
+                        // 封面比整张票晚到，后补的那一块按快速刷新画，灰阶不全，要双击清残影才完整（#254 KT6）：画上以后自动整屏刷一次
+                        postDelayed(new Runnable() { @Override public void run() { if (isAttachedToWindow()) HostLink.cmd("clear"); } }, 350);
+                    } });
                 } }).start();
             }
             if (kind == TicketArt.K_FINISH) TicketArt.drawFinish(cv, area(), t, cover);

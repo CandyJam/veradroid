@@ -85,10 +85,10 @@ final class CompileLock {
         LinearLayout.LayoutParams wrap = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
 
         TextView title = text(c, 26, true);
-        title.setText("微信读书正在预编译");
+        title.setText(L.t("微信读书正在预编译"));
         box.addView(title, wrap);
         TextView sub = text(c, 16, false);
-        sub.setText("编完以后打开书、翻页会快很多。\n编的时候不能使用，编完自动回到刚才的界面。");
+        sub.setText(L.t("编完以后打开书、翻页会快很多。\n编的时候不能使用，编完自动回到刚才的界面。"));
         sub.setLineSpacing(0, 1.2f);
         LinearLayout.LayoutParams lps = new LinearLayout.LayoutParams(wrap);
         lps.topMargin = Ui.dp(c, 16);

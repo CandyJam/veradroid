@@ -167,6 +167,21 @@ class PageScrollView extends ScrollView {
      */
     int pages() { return stops().size(); }
 
+    /** 内容（不算垫的空白）在多给 extra 像素高度时能不能一屏放下：翻页条占着的那截高度算回来再看（#262）。 */
+    boolean fitsWith(int extra) {
+        if (getChildCount() == 0 || getHeight() <= 0) return true;
+        return getChildAt(0).getHeight() - tailPad <= getHeight() + extra;
+    }
+
+    /** 直接到第 n1 页（从 1 数）：一页一页按真翻页的规则走过去，停的位置和手动翻到那里一样。 */
+    boolean goPage(int n1) {
+        int start = currentPage();
+        if (n1 == start) return false;
+        for (int guard = 0; guard < 200 && currentPage() < n1; guard++) if (!page(1)) break;
+        for (int guard = 0; guard < 200 && currentPage() > n1; guard++) if (!page(-1)) break;
+        return currentPage() != start;
+    }
+
     int currentPage() {
         java.util.List<Integer> st = stops();
         int y = getScrollY(), n = 1;
@@ -178,6 +193,9 @@ class PageScrollView extends ScrollView {
      * 翻一页。尽量停在一行的边上：往下翻时，这一页最下面那个没显示全的条目成为下一页的第一条；
      * 往上翻时反过来。这样不会有条目被切成两半、上一页看半行下一页看半行。
      */
+    /** 不垫空白：最后一页底部对齐（阅读器的设置单：#301 翻到底下半截一片空白） */
+    boolean noTailPad;
+
     boolean page(int dir) {
         int content = getChildCount() > 0 ? getChildAt(0).getHeight() : 0;
         int h = getHeight();
@@ -199,7 +217,7 @@ class PageScrollView extends ScrollView {
         }
         // 最后一页：内容不够一整屏时，原来会被夹到“底部对齐”，于是最后一页顶上露出上一页条目的下半截。
         // 改成在内容底下垫空白，让最后一页也从一个条目的顶边开始。
-        if (dir > 0 && target > max && target > y && getChildCount() > 0) {
+        if (dir > 0 && target > max && target > y && getChildCount() > 0 && !noTailPad) {
             final android.view.View ch = getChildAt(0);
             final int pad = tailPad + (target - max);
             final int to = target;
@@ -240,9 +258,9 @@ class PageScrollView extends ScrollView {
                     android.view.View r = cg.getChildAt(k);
                     if (r.getVisibility() == GONE || r.getHeight() <= 4) continue;   // 细线不算条目
                     // 分组的第一行是分组标题（黑底白字的 TextView）：标记出来，翻页时不让它一个人留在页底
-                    out.add(new int[] { c.getTop() + r.getTop(), c.getTop() + r.getBottom(), k == 0 && r instanceof android.widget.TextView ? 1 : 0, gTop, c.getBottom() });
+                    out.add(new int[] { c.getTop() + r.getTop(), c.getTop() + r.getBottom(), k == 0 && (r instanceof android.widget.TextView || r.getBackground() instanceof Blocks.BottomRule) ? 1 : 0, gTop, c.getBottom() });
                 }
-            } else out.add(new int[] { c.getTop(), c.getBottom(), 0, -1, -1 });
+            } else out.add(new int[] { c.getTop(), c.getBottom(), "grouphead".equals(c.getTag()) ? 1 : 0, -1, -1 });   // 卡片外的分组标题也不留在页底
         }
         return out;
     }

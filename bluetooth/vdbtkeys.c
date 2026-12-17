@@ -95,6 +95,10 @@ static void lg(const char *fmt, ...) {
 
 static void on_sig(int s) { if (s == SIGUSR1) want_release = 1; else if (s == SIGUSR2) want_grab = 1; else if (s == SIGHUP) want_conf = 1; else want_quit = 1; }
 
+/* BT_PT_FORCE=1: every Bluetooth device is a page turner, even one whose HID descriptor lists a full keyboard
+ * (many cheap page turners do, #212); takes effect when the device (re)connects */
+static int force_pt;
+
 /* --conf FILE: BT_PT_MAP=volume|page|dpad|raw and BT_PT_SWAP=0|1 lines (VeraDroid settings.conf); re-read on SIGHUP */
 static void read_conf(void) {
     if (!conf) return;
@@ -108,9 +112,10 @@ static void read_conf(void) {
             const char *v = l + 10;
             if (!strcmp(v, "volume") || !strcmp(v, "page") || !strcmp(v, "dpad") || !strcmp(v, "raw")) { snprintf(mapbuf, sizeof mapbuf, "%.15s", v); map = mapbuf; }
         } else if (!strncmp(l, "BT_PT_SWAP=", 11)) swap_dir = l[11] == '1';
+        else if (!strncmp(l, "BT_PT_FORCE=", 12)) force_pt = l[12] == '1';
     }
     fclose(f);
-    lg("conf: map=%s swap=%d", map, swap_dir);
+    lg("conf: map=%s swap=%d force_pt=%d", map, swap_dir, force_pt);
 }
 
 static const int pt_keys[] = { KEY_VOLUMEUP, KEY_VOLUMEDOWN, KEY_PAGEUP, KEY_PAGEDOWN, KEY_UP, KEY_DOWN, KEY_LEFT,
@@ -456,7 +461,7 @@ static void try_add(const char *ev) {
     ioctl(fd, EVIOCGBIT(EV_KEY, sizeof keys), keys);
     int letters = 0;
     for (int k = KEY_Q; k <= KEY_M; k++) if (TESTBIT(k, keys)) letters++;
-    dv->kbd = !ispt && letters >= 20;
+    dv->kbd = !ispt && !force_pt && letters >= 20;
     if (!released) {
         if (ioctl(fd, EVIOCGRAB, 1) < 0) {
             /* 5.20+: input_manager already holds the raw Kindle Remote; we get it via kindle-input-pt instead */
@@ -477,9 +482,18 @@ static void scan_all(void) {
     closedir(d);
 }
 
+/* 翻页前先让触摸前端提 CPU 频率（和机身翻页键一样，#284 蓝牙翻页器在微信读书里翻页慢半拍）；它不在就什么都不做 */
+static void boost_hint(void) {
+    int fd = open("/dev/shm/veradroid/inject", O_WRONLY | O_NONBLOCK);
+    if (fd < 0) return;
+    if (write(fd, "boost\n", 6) < 0) { /* not reading */ }
+    close(fd);
+}
+
 static void emit_turn(struct dev *dv, int dir, const char *src) {
     (void)dv;
     int m = remap(dir > 0 ? KEY_PAGEDOWN : KEY_PAGEUP);
+    boost_hint();
     epd_dir(swap_dir ? -dir : dir);
     emit(btkeys, EV_KEY, m, 1);
     emit(btkeys, EV_SYN, SYN_REPORT, 0);
@@ -508,7 +522,17 @@ static void handle(struct dev *dv) {
                     if (write(dv->ufd, &e[i], sizeof e[i]) < 0) lg("kbd write: %s", strerror(errno));
                     else if (e[i].type == EV_KEY) {
                         key_track(dv, e[i].code, e[i].value);
-                        if (e[i].value == 1) poke_powerd();
+                        if (e[i].value == 1) {
+                            poke_powerd();
+                            /* page keys passed through as a keyboard still tell the display which way the page goes (#212):
+                             * otherwise the flip animation keeps the direction of the last finger tap */
+                            int kd = 0;
+                            switch (e[i].code) {
+                            case KEY_PAGEDOWN: case KEY_RIGHT: case KEY_VOLUMEDOWN: case KEY_NEXTSONG: kd = 1; break;
+                            case KEY_PAGEUP: case KEY_LEFT: case KEY_VOLUMEUP: case KEY_PREVIOUSSONG: kd = -1; break;
+                            }
+                            if (kd) { boost_hint(); epd_dir(swap_dir ? -kd : kd); }
+                        }
                     }
                 }
                 continue;
@@ -585,7 +609,7 @@ static void handle(struct dev *dv) {
             }
             if (c == KEY_POWER) continue;               /* Kindle Remote "sleep": Kindle's powerd owns sleep */
             int m = remap(c);
-            if (v == 1) { int d = direction(c); if (d) epd_dir(swap_dir ? -d : d); }   /* before Android draws the new page */
+            if (v == 1) { int d = direction(c); if (d) { boost_hint(); epd_dir(swap_dir ? -d : d); } }   /* before Android draws the new page */
             emit(btkeys, EV_KEY, m, v); emit(btkeys, EV_SYN, SYN_REPORT, 0);
             key_track(dv, m, v);
             if (v == 1) { poke_powerd(); lg("key %d -> %d", c, m); }

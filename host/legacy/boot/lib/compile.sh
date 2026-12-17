@@ -79,7 +79,9 @@ compile_mode() {
 }
 compile_done_filter() { # filter [target]
     case "${2:-$(compile_mode)}" in
-        speed-profile) case "$1" in speed-profile|speed|everything) return 0 ;; esac ;;
+        # space 也算编好了：云端预编译 / 以前的大应用档位就是 space，aot_fetch_pkg 也把它当“已经有编译代码”直接跳过。以前这里不认，
+        # 开机扫描每次把微信读书排进来、盖上“正在优化”锁屏、取云端包时又秒回“已有”，每次开机锁屏闪一下（反馈 #336）
+        speed-profile) case "$1" in speed-profile|speed|everything|space) return 0 ;; esac ;;
         quicken) case "$1" in quicken|speed-profile|speed|everything) return 0 ;; esac ;;
         space) case "$1" in space|speed-profile|speed|everything) return 0 ;; esac ;;
         interpret-only|verify-at-runtime) [ -n "$1" ] && return 0 ;;
@@ -168,6 +170,8 @@ compile_status() { # KEY=value...
     { printf '%s\n' "$@"; echo "time=$(date +%s)"; } > "$CST.tmp.$_cp" 2>/dev/null && chmod 644 "$CST.tmp.$_cp" 2>/dev/null && mv -f "$CST.tmp.$_cp" $CST
 }
 # 排队（去重）。$2=force：强制重编
+# 30 分钟内按过“立即优化”
+compile_manual() { [ -f $W/compile.manual ] || return 1; cm_t=$(stat -c %Y $W/compile.manual 2>/dev/null); case "$cm_t" in ''|*[!0-9]*) return 1 ;; esac; [ $(( $(date +%s) - cm_t )) -lt 1800 ]; }
 compile_enqueue() { # pkg [force]
     case "$1" in ''|*[!A-Za-z0-9._]*) return 1 ;; esac
     # 桌面 / 输入法归 afterboot.sh 的 home_aot 编。桌面一直在跑（HostService），排进来的话工作进程要等它“退出”：
@@ -198,6 +202,12 @@ compile_stale_pkgs() {
         p != "" { l = $0; gsub(/[ \t]/, "", l); b = b l }
         END { flush() }' | sort -u
 }
+# 512 MB 大应用的目标本来就是 verify-at-runtime：7.1 的 dumpsys package dexopt 对它仍可能报 kOatNeeded 等非 kOatUpToDate 状态；
+# 只要当前 odex 已经是 verify-at-runtime，且不是损坏/缺失（invalid）或待重定位（kOatNeedsRelocation），就不在每次开机重复强制重编
+compile_stale_skip() { # pkg status
+    case "$2" in invalid|NeedsRelocation|kOatNeedsRelocation) return 1 ;; esac
+    compile_low_big "$1" && [ "$(odex_filter "$1")" = verify-at-runtime ]
+}
 compile_scan() { # 所有还没编好的数据区应用排队
     # 换了版本：以前记的 fail 不再算（同一个安装失败两次就不再自动编；0.8.8 的 compile_held 把 $f 改坏、给安装让路的
     # 中断被记成 fail，KO3 用户诊断：微信读书因此一直没编，升级以后也不会再试）。timeout / capped 保留。
@@ -211,6 +221,7 @@ compile_scan() { # 所有还没编好的数据区应用排队
     type slim_seed_aot >/dev/null 2>&1 && slim_seed_aot
     for p in $(data_pkgs); do compile_enqueue "$p"; done
     compile_stale_pkgs | while read -r p st; do
+        compile_stale_skip "$p" "$st" && continue
         grep -q "^$p\$" $W/compile.stale 2>/dev/null && continue
         echo "$p" >> $W/compile.stale
         compile_needed "$p" stale || continue
@@ -941,7 +952,7 @@ compile_worker() {
             compile_status state=waiting reason=你在用机器，等空闲时再优化 code=busy "index=$idx" "total=$tot" "last=$last" "msg=你在用机器，等空闲时再优化"; compile_nap 30 || break; continue
         fi
         # 单核老机型（KT4 / PW3 / PW4 等）：用户在活跃触屏时暂缓启动 dex2oat，避免抢占唯一核心导致界面卡顿
-        if [ -z "$CLK" ] && compile_single_core && [ "$(compile_idle_s)" -lt "${COMPILE_SINGLE_IDLE_S:-120}" ]; then
+        if [ -z "$CLK" ] && compile_single_core && ! compile_manual && [ "$(compile_idle_s)" -lt "${COMPILE_SINGLE_IDLE_S:-120}" ]; then
             compile_status state=waiting reason=你在用机器，等空闲时再优化 code=busy "index=$idx" "total=$tot" "last=$last" "msg=你在用机器，等空闲时再优化"; compile_nap 30 || break; continue
         fi
         # 桌面 / 输入法的 speed 编译（afterboot.sh 的 home_aot）在跑：一次只编一个，等它做完
@@ -1036,8 +1047,13 @@ compile_cmd() {
     case "$1" in all) ;; *[!A-Za-z0-9._]*|'') return 1 ;; esac
     (
         [ -n "$(compile_mode)" ] || APP_COMPILE=speed
+        # 手动按“立即优化”：记一下（30 分钟内有效），单核机型不再等“2 分钟没碰屏幕”——用户正看着这一页等
+        touch $W/compile.manual 2>/dev/null
+        rm -f $W/compile.needidle
         if [ "$1" = all ]; then for p in $(data_pkgs); do compile_enqueue "$p"; done
         else compile_enqueue "$1" force; fi
+        # 没有要优化的：以前什么都不写，设置页一直停在“已收到，正在检查要优化的应用…”（群里反馈）
+        if [ ! -s $CQ ] && ! alive $W/compile.pid; then compile_status state=idle "msg=都优化好了：没有需要优化的应用"; exit 0; fi
         compile_kick
     )
 }

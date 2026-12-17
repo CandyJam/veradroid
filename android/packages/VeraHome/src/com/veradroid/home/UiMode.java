@@ -91,30 +91,32 @@ final class UiMode {
                 if (mySeq != oobeSeq) return;
                 oobeShowing = false;
                 oobeMaybeDone();
+                // 用返回键 / 点框外 / 回 Kindle 关掉引导时以前什么都不记，每次进桌面又从第 1 步弹出来。
+                // 过一会儿还没有下一步引导框，就记成“看过了”（不套用推荐配置，保持现状）
+                main.postDelayed(new Runnable() { @Override public void run() {
+                    if (oobeShowing) return;
+                    try {
+                        SharedPreferences sp = Store.prefs(a, "home");
+                        if (sp.getInt(KEY_CHOSEN, 0) < CUR_VER) sp.edit().putInt(KEY_CHOSEN, CUR_VER).commit();
+                    } catch (Throwable ignored) { }
+                } }, 800);
             }
         };
 
         if (step == 1) {
-            TextView intro = Ui.text(a, "欢迎使用 VeraDroid！10 秒上手墨水屏三大核心用法：", 15, true);
-            intro.setPadding(0, 0, 0, dp12);
-            box.addView(intro);
-            box.addView(modeCard(a, "1. 顶部下滑：一键切换 4 档刷新",
-                "• 高清（纯看书）/ 均衡（图文与漫画推荐）/ 快速（DU 丝滑刷网页）/ 极速（A2 最高帧率）\n"
-                + "• 旁边的「全刷」可随时一键清屏，消除图文网页残影"));
-            box.addView(new View(a), new LinearLayout.LayoutParams(1, dp8));
-            box.addView(modeCard(a, "2. 自动按应用记忆刷新模式",
-                "• 在微信读书选「高清」、在浏览器选「快速」，切来切去系统会自动记住，不用重复调"));
+            // 新版引导：每一步一张“图标 + 一句话”，不写说明书
+            box.addView(hero(a, Icons.Kind.CHEV_D, "从屏幕顶部往下滑", "打开面板：刷新模式、亮度、回到 Kindle"));
+            box.addView(hero(a, Icons.Kind.REFRESH, "每个应用记住自己的刷新模式", "看书用高清，刷网页用快速，切回来自动恢复"));
             android.app.Dialog d1 = new VeraDialog.Builder(a)
-                .title("新手引导（1/3）· 刷新模式")
+                .title("上手 · 1 / 3")
                 .view(box)
-                .negative("跳过引导", new Runnable() {
+                .negative("跳过", new Runnable() {
                     @Override public void run() {
                         setExpert(a, false, true);
                         a.onUiModeChanged();
-                        guide(a, "已启用开箱即用默认配置，随时可在「我的」调整");
                     }
                 })
-                .positive("下一步（2/3）", new Runnable() {
+                .positive("下一步", new Runnable() {
                     @Override public void run() { showOobeStep(a, 2); }
                 })
                 .show();
@@ -124,23 +126,15 @@ final class UiMode {
         }
 
         if (step == 2) {
-            TextView intro = Ui.text(a, "省电与防卡死：", 15, true);
-            intro.setPadding(0, 0, 0, dp12);
-            box.addView(intro);
-            box.addView(modeCard(a, "休眠与省电",
-                "• 按电源键休眠时安卓自动冻结，醒来接着用\n"
-                + "• 「我的 → 系统与性能 → 省电与待机」里可开：看书空闲自动冻结、长时间锁屏自动回 Kindle（默认都关）"));
-            box.addView(new View(a), new LinearLayout.LayoutParams(1, dp8));
-            box.addView(modeCard(a, "随时回到 Kindle（防卡死逃生）",
-                "• 常规：顶部下滑面板点「回到 Kindle」\n"
-                + "• 应急：任意界面「长按左下角 2 秒」可强制退回 Kindle"));
+            box.addView(hero(a, Icons.Kind.BOOK, "按住左下角 2 秒", "任何时候都能回到 Kindle"));
+            box.addView(hero(a, Icons.Kind.POWER, "按电源键休眠", "安卓会一起冻结，醒来接着用"));
             android.app.Dialog d2 = new VeraDialog.Builder(a)
-                .title("新手引导（2/3）· 省电与回 Kindle")
+                .title("上手 · 2 / 3")
                 .view(box)
                 .negative("上一步", new Runnable() {
                     @Override public void run() { showOobeStep(a, 1); }
                 })
-                .positive("下一步（3/3）", new Runnable() {
+                .positive("下一步", new Runnable() {
                     @Override public void run() { showOobeStep(a, 3); }
                 })
                 .show();
@@ -149,19 +143,15 @@ final class UiMode {
             return;
         }
 
-        TextView intro = Ui.text(a, "遇到灰底、淡字的第三方 App？下拉面板点「当前应用的优化」即可一键开启浅色漂白与深色加深（返回自动保存）。", 14, false);
-        intro.setPadding(0, 0, 0, dp12);
+        TextView intro = Ui.text(a, "选一种用法，以后在“我的”里随时换", 16, false);
+        intro.setPadding(0, 0, 0, Ui.dp(a, 14));
         box.addView(intro);
 
-        LinearLayout c1 = modeCard(a, "墨水屏小白模式（推荐）",
-            "• 开箱即用：均衡刷新 + 每 6 页清残影 + 常见阅读/浏览器专属预设\n"
-            + "• 界面清爽：只保留刷新、漂白、加黑、亮度、字号等常用项，不折腾");
+        LinearLayout c1 = choiceCard(a, "简单（推荐）", "只留常用项，开箱即用");
         box.addView(c1);
         box.addView(new View(a), new LinearLayout.LayoutParams(1, dp8));
 
-        LinearLayout c2 = modeCard(a, "资深玩家模式（深度 DIY）",
-            "• 全部开放：底层刷新波形细项、单应用 15+ 项文石级微调、手势与内存高级项\n"
-            + "• 随时可在「我的 → 使用模式」自由切换");
+        LinearLayout c2 = choiceCard(a, "全部", "打开所有高级选项，自己调");
         box.addView(c2);
 
         final android.app.Dialog[] ref = { null };
@@ -170,7 +160,7 @@ final class UiMode {
                 setExpert(a, false, true);
                 if (ref[0] != null) ref[0].dismiss();
                 a.onUiModeChanged();
-                guide(a, "引导完成！已启用小白模式与开箱即用推荐配置");
+                guide(a, "已设好，开始阅读吧");
             }
         });
         c2.setOnClickListener(new View.OnClickListener() {
@@ -178,24 +168,24 @@ final class UiMode {
                 setExpert(a, true, false);
                 if (ref[0] != null) ref[0].dismiss();
                 a.onUiModeChanged();
-                guide(a, "引导完成！已启用资深模式，开放全部高级自定义项");
+                guide(a, "已打开全部选项");
             }
         });
         ref[0] = new VeraDialog.Builder(a)
-            .title("新手引导（3/3）· 单应用优化与模式")
+            .title("上手 · 3 / 3")
             .view(box)
-            .positive("完成（小白模式推荐）", new Runnable() {
+            .positive("用简单模式", new Runnable() {
                 @Override public void run() {
                     setExpert(a, false, true);
                     a.onUiModeChanged();
-                    guide(a, "引导完成！已启用开箱即用配置，祝阅读愉快");
+                    guide(a, "已设好，开始阅读吧");
                 }
             })
-            .negative("进入资深模式", new Runnable() {
+            .negative("用全部模式", new Runnable() {
                 @Override public void run() {
                     setExpert(a, true, false);
                     a.onUiModeChanged();
-                    guide(a, "引导完成！已启用资深模式");
+                    guide(a, "已打开全部选项");
                 }
             })
             .show();
@@ -203,12 +193,47 @@ final class UiMode {
         else if (mySeq == oobeSeq) { oobeShowing = false; oobeMaybeDone(); }
     }
 
-    private static LinearLayout modeCard(Context c, String title, String desc) {
+    /** 引导的一格：上面一个大图标，下面一句粗体、一行小字，居中。 */
+    private static View hero(Context c, Icons.Kind k, String title, String line) {
         LinearLayout l = new LinearLayout(c);
         l.setOrientation(LinearLayout.VERTICAL);
-        l.setBackground(Blocks.on(c) ? Blocks.frame(c) : Ui.frame(c, false));
-        int p = Ui.dp(c, 12);
-        l.setPadding(p, p, p + Ui.dp(c, 4), p + Ui.dp(c, 4));
+        l.setGravity(android.view.Gravity.CENTER_HORIZONTAL);
+        l.setPadding(0, Ui.dp(c, 14), 0, Ui.dp(c, 14));
+        l.addView(new Icons.IconView(c, k), new LinearLayout.LayoutParams(Ui.dp(c, 44), Ui.dp(c, 44)));
+        TextView t = Ui.text(c, title, 22, false);
+        Fonts.title(t);
+        t.setGravity(android.view.Gravity.CENTER);
+        t.setPadding(0, Ui.dp(c, 12), 0, 0);
+        l.addView(t, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        TextView d = Ui.text(c, line, 15, false);
+        d.setGravity(android.view.Gravity.CENTER);
+        d.setPadding(0, Ui.dp(c, 4), 0, 0);
+        l.addView(d, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        return l;
+    }
+
+    /** 引导里的一段说明（2026-12 重建）：不套框，上面一条细线，标题 + 说明，像一页说明书的一小节。 */
+    private static LinearLayout modeCard(Context c, String title, String desc) {
+        if (!Blocks.on(c)) return choiceCard(c, title, desc);
+        LinearLayout l = new LinearLayout(c);
+        l.setOrientation(LinearLayout.VERTICAL);
+        l.setBackground(new Blocks.Open(Blocks.hairline(c), 0));
+        l.setPadding(0, Ui.dp(c, 12), 0, Ui.dp(c, 12));
+        l.addView(Ui.text(c, title, 17, true));
+        TextView d = Ui.text(c, desc, 14, false);
+        d.setPadding(0, Ui.dp(c, 6), 0, 0);
+        d.setLineSpacing(0, 1.15f);
+        l.addView(d);
+        return l;
+    }
+
+    /** 可以点的选项（第 3 步选模式）：细框圆角，点了就选它；右边一个 ›，看得出能点。 */
+    private static LinearLayout choiceCard(Context c, String title, String desc) {
+        LinearLayout l = new LinearLayout(c);
+        l.setOrientation(LinearLayout.VERTICAL);
+        l.setBackground(Blocks.on(c) ? new Blocks.Frame(c, Blocks.hairline(c), false) : Ui.frame(c, false));
+        int p = Ui.dp(c, 14);
+        l.setPadding(p, p, p, p);
         l.addView(Ui.text(c, title, 18, true));
         TextView d = Ui.text(c, desc, 14, false);
         d.setPadding(0, Ui.dp(c, 6), 0, 0);

@@ -35,6 +35,7 @@ final class Blocks {
 
     /** 设置里选了“方块”风格（默认经典）。 */
     static boolean on(Context c) {
+        if (LaunchGuard.classicOnly) return false;   // 连着四次没能正常打开：这次运行先用经典风格（设置不改）
         try { return "blocks".equals(Store.prefs(c, "home").getString(STYLE_KEY, "blocks")); } catch (Throwable t) { return false; }
     }
 
@@ -46,7 +47,8 @@ final class Blocks {
 
     /** 英文小字（每个中文标题上面那一行）。默认开，设置里可以关。 */
     static boolean caps(Context c) {
-        try { return Store.prefs(c, "home").getBoolean(CAPS_KEY, true); } catch (Throwable t) { return true; }
+        // 2026-12 新版：默认不再印英文大写小字（设置里还能打开）
+        try { return Store.prefs(c, "home").getBoolean(CAPS_KEY, false); } catch (Throwable t) { return false; }
     }
 
     static int dp(Context c, int v) { return Ui.dp(c, v); }
@@ -123,14 +125,19 @@ final class Blocks {
     }
 
     /** 外框线宽：屏幕越密越粗一点（PW6 上 3 像素）。 */
-    static int stroke(Context c) { return Math.max(2, Math.round(c.getResources().getDisplayMetrics().density * 1.5f)); }
+    static int stroke(Context c) { return Math.max(2, Math.round(c.getResources().getDisplayMetrics().density * 1.1f)); }
+    /**
+     * 设计规范（2026-12 美术调整）：线只有两种粗细。框线 = stroke（PW6 上 2 像素，卡片、按钮、开关、对话框），
+     * 细线 = hairline（PW6 上 1 像素，列表行之间、分组标题下面、页内分隔）。以前框 3 像素、行间线 2 像素，整页线条偏粗偏重。
+     */
+    static int hairline(Context c) { return Math.max(1, Math.round(c.getResources().getDisplayMetrics().density * 0.6f)); }
     /**
      * 投影宽度。2.0.89 起方块风格改成“现代简约”：圆角细框，不再画右下方的实心黑投影，所以是 0
      * （以前给投影留位置的布局都是“+ shade”，归零以后自然收回去）。
      */
     static int shade(Context c) { return 0; }
     /** 卡片圆角半径。 */
-    static int radius(Context c) { return dp(c, 10); }
+    static int radius(Context c) { return dp(c, 8); }   // 全局只有一个圆角：卡片、按钮、分段条、对话框都是 8dp
 
     /**
      * 方块风格的主框：直角黑框 + 右下方实心投影（不是灰色渐变，墨水屏上是纯黑），可选一圈内框（双线）。
@@ -138,18 +145,25 @@ final class Blocks {
      */
     static final class Frame extends android.graphics.drawable.Drawable {
         private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final int st, sh, inner, rad;
+        private final int st, sh, inner;
+        private int rad;
         private final boolean filled;
+        /** 胶囊形（第八轮）：圆角 = 高度的一半（最多 pillCap），按钮、分段条用。 */
+        private int pillCap = 0;
+        Frame pill(Context c) { pillCap = dp(c, 28); return this; }
         private final android.graphics.RectF rf = new android.graphics.RectF();
         private final android.graphics.Path clip = new android.graphics.Path();
-        Frame(Context c, boolean shadow, boolean dbl, boolean filled) {
-            st = stroke(c); sh = 0; inner = dbl ? dp(c, 4) : 0; this.filled = filled;
+        Frame(Context c, boolean shadow, boolean dbl, boolean filled) { this(c, stroke(c), filled); }
+        /** 指定线宽（封面、缩略图用 1 像素细框）。 */
+        Frame(Context c, int strokePx, boolean filled) {
+            st = strokePx; sh = 0; inner = 0; this.filled = filled;   // 不再画里面那圈浅灰细线（墨水屏只用纯黑白）
             rad = radius(c);
         }
         @Override public void draw(Canvas c) {
             android.graphics.Rect b = getBounds();
             float half = st / 2f;
             rf.set(b.left + half, b.top + half, b.right - half, b.bottom - half);
+            if (pillCap > 0) rad = (int) Math.min(pillCap, rf.height() / 2f);
             if (filled) {
                 p.setStyle(Paint.Style.FILL); p.setColor(Color.BLACK);
                 c.drawRoundRect(rf, rad, rad, p);
@@ -163,7 +177,7 @@ final class Blocks {
             p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(st); p.setColor(Color.BLACK);
             c.drawRoundRect(rf, rad, rad, p);
             if (inner > 0) {   // “双线框”：里面一圈浅灰细线，只是一点层次
-                p.setStrokeWidth(Math.max(1, st / 2)); p.setColor(Color.rgb(170, 170, 170));
+                p.setStrokeWidth(Math.max(1, st / 2)); p.setColor(Color.BLACK);   // 第三十一轮：里圈也是黑细线，不用浅灰
                 android.graphics.RectF in = new android.graphics.RectF(rf.left + inner, rf.top + inner, rf.right - inner, rf.bottom - inner);
                 c.drawRoundRect(in, Math.max(2, rad - inner), Math.max(2, rad - inner), p);
             }
@@ -187,6 +201,21 @@ final class Blocks {
             }
         }
         int edge() { return st + inner + 2; }
+        /** 里面放了自带底色的格子（选中的黑块、白块）时：先按圆角内沿裁掉格子的方角，画完再把边框补画在最上面。 */
+        void clipInside(Canvas c, int w, int h) {
+            float in = st;
+            clip.reset();
+            clip.addRoundRect(new android.graphics.RectF(in, in, w - in, h - in), Math.max(1, rad - st), Math.max(1, rad - st), android.graphics.Path.Direction.CW);
+            c.clipPath(clip);
+        }
+        void strokeOver(Canvas c, int w, int h) {
+            if (filled) return;
+            float half = st / 2f;
+            rf.set(half, half, w - half, h - half);
+            p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(st); p.setColor(Color.BLACK);
+            c.drawRoundRect(rf, rad, rad, p);
+            p.setStyle(Paint.Style.FILL);
+        }
         @Override public void setAlpha(int a) { }
         @Override public void setColorFilter(android.graphics.ColorFilter f) { }
         @Override public int getOpacity() { return android.graphics.PixelFormat.TRANSLUCENT; }
@@ -243,8 +272,8 @@ final class Blocks {
 
     static Frame frame(Context c) { return new Frame(c, true, false, false); }
     static Frame frameDouble(Context c) { return new Frame(c, true, true, false); }
-    static Frame plain(Context c) { return new Frame(c, false, false, false); }
-    static Frame plainFilled(Context c) { return new Frame(c, false, false, true); }
+    static Frame plain(Context c) { return new Frame(c, false, false, false).pill(c); }
+    static Frame plainFilled(Context c) { return new Frame(c, false, false, true).pill(c); }
 
     /** 给带投影的框设内边距：四边 pad，右边和下边再加投影宽度。 */
     static void framePad(View v, int padDp) {
@@ -283,30 +312,50 @@ final class Blocks {
      * 用一个带底线的背景画（BottomRule），所以还是一个 TextView，调用方的布局参数不用改。
      */
     static TextView header(Context c, String zh) {
-        TextView t = Ui.text(c, zh, 15, true);
+        TextView t = Ui.text(c, zh, 14, true);
         t.setTextColor(Color.BLACK);
         t.setGravity(Gravity.LEFT | Gravity.CENTER_VERTICAL);
-        t.setLetterSpacing(0.04f);
-        t.setPadding(dp(c, 2), dp(c, 8), 0, dp(c, 7));
-        t.setBackground(new BottomRule(Math.max(2, stroke(c))));
+        t.setLetterSpacing(0.06f);
+        t.setPadding(dp(c, 16), dp(c, 12), dp(c, 16), dp(c, 6));
+        t.setTag("grouphead");   // 翻页时跟着下面的卡片走，不一个人留在页底（PageScrollView）；放进框里时 group() 会改成 GROUP_HEAD
+        // 卡片外面的分组标题不画线（下面紧跟着卡片的上框，画了就是双线）；放进框里当组头时用 ruled() 加一道细线
         return t;
     }
+
+    /** 框里的组头：底下一道 1 像素细线。 */
+    static <T extends View> T ruled(T v) {
+        Context c = v.getContext();
+        v.setBackground(new BottomRule(hairline(c)));
+        v.setPadding(v.getPaddingLeft(), v.getPaddingTop(), v.getPaddingRight(), dp(c, 8));
+        return v;
+    }
     static View header(Context c, Icons.Kind icon, String zh) {
-        if (icon == null) return header(c, zh);
+        if (icon == null) return ruled(header(c, zh));
         LinearLayout bar = new LinearLayout(c);
         bar.setOrientation(LinearLayout.HORIZONTAL);
         bar.setGravity(Gravity.LEFT | Gravity.CENTER_VERTICAL);
-        bar.setBackground(new BottomRule(Math.max(2, stroke(c))));
-        bar.setPadding(dp(c, 2), dp(c, 8), dp(c, 2), dp(c, 7));
+        bar.setBackground(new BottomRule(hairline(c)));
+        bar.setPadding(dp(c, 16), dp(c, 12), dp(c, 16), dp(c, 8));
         Icons.IconView iv = new Icons.IconView(c, icon);
         LinearLayout.LayoutParams ilp = lp(dp(c, 18), dp(c, 18));
         ilp.rightMargin = dp(c, 8);
         bar.addView(iv, ilp);
-        TextView t = Ui.text(c, zh, 15, true);
+        TextView t = Ui.text(c, zh, 14, true);
         t.setTextColor(Color.BLACK);
-        t.setLetterSpacing(0.04f);
+        t.setLetterSpacing(0.06f);
         bar.addView(t);
         return bar;
+    }
+
+    /** 只在顶边画一道线的背景（翻页条用）。 */
+    static final class TopRule extends android.graphics.drawable.Drawable {
+        private final Paint p = new Paint();
+        private final int w;
+        TopRule(int w) { this.w = w; p.setColor(Color.BLACK); }
+        @Override public void draw(Canvas c) { android.graphics.Rect r = getBounds(); c.drawRect(r.left, r.top, r.right, r.top + w, p); }
+        @Override public void setAlpha(int a) { }
+        @Override public void setColorFilter(android.graphics.ColorFilter f) { }
+        @Override public int getOpacity() { return android.graphics.PixelFormat.TRANSLUCENT; }
     }
 
     /** 只在底边画一道线的背景（分组标题用）。 */
@@ -320,13 +369,114 @@ final class Blocks {
         @Override public int getOpacity() { return android.graphics.PixelFormat.TRANSLUCENT; }
     }
 
-    /** 竖排的卡片：2 像素直角黑框。 */
+    /**
+     * 竖排的卡片（2026-12 重建）：不再套框。顶上一道 1 像素细线把它和上一块分开，内容和页标题对齐同一条左边线，
+     * 靠留白和字号分层次（杂志 / Kindle 原生的做法），不再一页十几个框套框。有壁纸时底下照样垫白（Open）。
+     */
     static LinearLayout card(Context c) {
         LinearLayout l = new LinearLayout(c);
         l.setOrientation(LinearLayout.VERTICAL);
-        l.setBackground(frame(c));
-        framePad(l, Density.cardPadDp(density(c)));
+        l.setBackground(new Open(hairline(c), 0));
+        l.setPadding(0, dp(c, 14), 0, dp(c, 10));
         return l;
+    }
+
+    /** 开放式块的背景：按 veil 垫白（有壁纸时字不直接压在壁纸上），顶上 / 底下可选一道线（0 = 不画）。 */
+    static final class Open extends android.graphics.drawable.Drawable {
+        private final Paint p = new Paint();
+        private final int top, bottom;
+        Open(int topPx, int bottomPx) { top = topPx; bottom = bottomPx; }
+        @Override public void draw(Canvas c) {
+            android.graphics.Rect r = getBounds();
+            fillWhite(c, r.left, r.top, r.right, r.bottom, p);
+            p.setColor(Color.BLACK);
+            if (top > 0) c.drawRect(r.left, r.top, r.right, r.top + top, p);
+            if (bottom > 0) c.drawRect(r.left, r.bottom - bottom, r.right, r.bottom, p);
+        }
+        @Override public void setAlpha(int a) { }
+        @Override public void setColorFilter(android.graphics.ColorFilter f) { }
+        @Override public int getOpacity() { return android.graphics.PixelFormat.TRANSLUCENT; }
+    }
+
+    /**
+     * 分组标题（开放式分组用）：小号粗体、字距略开，下面一道 2 像素粗线——像 Kindle 设置页和报纸的栏目头。
+     * 组里的行之间是 1 像素细线，组的最后一行下面再一道细线收住。
+     */
+    static View sectionHead(Context c, Icons.Kind icon, String title) {
+        LinearLayout bar = new LinearLayout(c);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        bar.setGravity(Gravity.LEFT | Gravity.BOTTOM);
+        bar.setBackground(new BottomRule(hairline(c)));   // 新版：栏目头下面一条细线（以前 2 像素粗线）
+        bar.setPadding(0, dp(c, 26), 0, dp(c, 8));
+        // 第十二轮：设置页的分组头和首页栏目头一个样子——小一号常规字加字距，不再前面一个小图标 + 粗体
+        TextView t = Ui.text(c, title, 14, false);
+        label(t);
+        t.setTextColor(Color.BLACK);
+        t.setIncludeFontPadding(false);
+        bar.addView(t);
+        bar.setTag(GROUP_HEAD);
+        return bar;
+    }
+
+    /** 只有字的栏目头（调用方要拿它改字时用）：和 sectionHead 同一个样子。 */
+    /** 栏目标题：第十轮起是小一号的常规字、加字距（杂志的栏目名那样），不再是粗体。 */
+    static void label(TextView t) {
+        t.setLetterSpacing(0.18f);
+        Fonts.apply(t, false);
+    }
+
+    /** 左边一道黑竖线（提示、引文）。 */
+    static final class LeftBar extends android.graphics.drawable.Drawable {
+        private final Paint p = new Paint(); private final int w;
+        LeftBar(int w) { this.w = w; p.setColor(Color.BLACK); }
+        @Override public void draw(Canvas c) { android.graphics.Rect b = getBounds(); c.drawRect(b.left, b.top, b.left + w, b.bottom, p); }
+        @Override public void setAlpha(int a) { }
+        @Override public void setColorFilter(android.graphics.ColorFilter f) { }
+        @Override public int getOpacity() { return android.graphics.PixelFormat.TRANSLUCENT; }
+    }
+
+    static TextView sectionText(Context c, String title) {
+        TextView t = Ui.text(c, title, 14, false);
+        label(t);
+        t.setTextColor(Color.BLACK);
+        t.setBackground(new BottomRule(hairline(c)));
+        t.setPadding(0, dp(c, 24), 0, dp(c, 8));
+        t.setTag(GROUP_HEAD);
+        return t;
+    }
+
+    /** 圆形底（下拉面板的快捷开关）：关 = 细框圆，开 = 实心黑圆。 */
+    static final class Ring extends android.graphics.drawable.Drawable {
+        private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final int st;
+        boolean on;
+        Ring(Context c, boolean on) { st = stroke(c); this.on = on; p.setColor(Color.BLACK); }
+        @Override public void draw(Canvas c) {
+            android.graphics.Rect b = getBounds();
+            float r = Math.min(b.width(), b.height()) / 2f;
+            p.setStyle(on ? Paint.Style.FILL : Paint.Style.STROKE);
+            p.setStrokeWidth(st);
+            c.drawCircle(b.exactCenterX(), b.exactCenterY(), on ? r : r - st / 2f, p);
+        }
+        @Override public void setAlpha(int a) { }
+        @Override public void setColorFilter(android.graphics.ColorFilter f) { }
+        @Override public int getOpacity() { return android.graphics.PixelFormat.TRANSLUCENT; }
+    }
+
+    /** 开放式分组：sectionHead + 行（addRow 加，行间细线），没有外框。title 为 null 时只有行。 */
+    static LinearLayout openGroup(Context c, Icons.Kind icon, String title) {
+        LinearLayout g = new LinearLayout(c);
+        g.setOrientation(LinearLayout.VERTICAL);
+        g.setTag("split");
+        g.setBackground(new Open(0, hairline(c)));
+        if (title != null) g.addView(sectionHead(c, icon, title));
+        return g;
+    }
+
+    /** 行放进开放式分组：左右不再留框内边距，文字和页标题对齐同一条左边线（上下内边距不变）。 */
+    static View flush(View row) {
+        if (row != null) row.setPadding(0, row.getPaddingTop(), 0, row.getPaddingBottom());
+        return row;
     }
 
     /**
@@ -339,9 +489,7 @@ final class Blocks {
         l.setGravity(Gravity.CENTER_HORIZONTAL);
         l.setPadding(dp(c, 20), dp(c, 28), dp(c, 20), dp(c, 28));
         FrameLayout ib = new FrameLayout(c);
-        ib.setBackground(frame(c));
-        ib.setPadding(0, 0, shade(c), shade(c));
-        ib.addView(new Icons.IconView(c, icon), new FrameLayout.LayoutParams(dp(c, 30), dp(c, 30), Gravity.CENTER));
+        ib.addView(new Icons.IconView(c, icon), new FrameLayout.LayoutParams(dp(c, 40), dp(c, 40), Gravity.CENTER));
         l.addView(ib, lp(dp(c, 60) + shade(c), dp(c, 60) + shade(c)));
         TextView t = Ui.text(c, title, 17, true);
         t.setGravity(Gravity.CENTER);
@@ -365,12 +513,28 @@ final class Blocks {
 
     /** 黑底白字的小标签（“继续阅读”）。 */
     static TextView chip(Context c, String s) {
+        // 细框小标签（以前黑底白字：首页最显眼的地方是一条黑块，抢了书名的风头）
         TextView t = Ui.text(c, s, 13, true);
-        t.setTextColor(Color.WHITE);
-        t.setBackgroundColor(Color.BLACK);
-        t.setPadding(dp(c, 10), dp(c, 2), dp(c, 10), dp(c, 2));
+        t.setTextColor(Color.BLACK);
+        t.setBackground(new Pill(c));
+        t.setPadding(dp(c, 10), dp(c, 3), dp(c, 10), dp(c, 3));
         t.setGravity(Gravity.CENTER);
         return t;
+    }
+
+    /** 两头半圆的细框（小标签用）。 */
+    static final class Pill extends android.graphics.drawable.Drawable {
+        private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final int st;
+        Pill(Context c) { st = hairline(c) + 1; p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(st); p.setColor(Color.BLACK); }
+        @Override public void draw(Canvas c) {
+            android.graphics.Rect b = getBounds();
+            float h = st / 2f, r = (b.height() - st) / 2f;
+            c.drawRoundRect(new android.graphics.RectF(b.left + h, b.top + h, b.right - h, b.bottom - h), r, r, p);
+        }
+        @Override public void setAlpha(int a) { }
+        @Override public void setColorFilter(android.graphics.ColorFilter f) { }
+        @Override public int getOpacity() { return android.graphics.PixelFormat.TRANSLUCENT; }
     }
 
     /** 文件类型角标：细框里的 TXT / EPUB / JPG。 */
@@ -388,25 +552,73 @@ final class Blocks {
     static LinearLayout.LayoutParams match() { return new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT); }
     static LinearLayout.LayoutParams gap(Context c, int topDp) { LinearLayout.LayoutParams p = match(); p.topMargin = dp(c, topDp); return p; }
 
+    /**
+     * 2026-12 新版：行下面不再挂一两行解释。短的（≤12 字，多半是当前状态，如“开”“30 分钟”“已连接”）照常显示，
+     * 长的说明默认收起——要讲的用法改成第一次用到时的一次性提示（{@link #tip}）。设置里 row_hints 打开可以恢复。
+     */
+    static final String HINTS_KEY = "row_hints";
+    static String brief(Context c, String desc) {
+        if (desc == null) return null;
+        if (desc.length() <= 12) return desc;
+        try { if (Store.prefs(c, "home").getBoolean(HINTS_KEY, false)) return desc; } catch (Throwable ignored) { }
+        return null;
+    }
+
+    /**
+     * 一次性提示（用引导代替整页说明）：细框圆角里一句话 + “知道了”；点了以后这条（按 key 记）再也不出现。
+     * 已经看过的返回一个 GONE 的空 View，调用方不用判断。
+     */
+    static View tip(final Context c, final String key, String text) {
+        final android.content.SharedPreferences sp = Store.prefs(c, "home");
+        if (sp.getBoolean("tip_" + key, false)) { View v = new View(c); v.setVisibility(View.GONE); return v; }
+        final LinearLayout l = new LinearLayout(c);
+        l.setOrientation(LinearLayout.HORIZONTAL);
+        l.setGravity(Gravity.CENTER_VERTICAL);
+        // 第十轮：不再是带框的提示块（像系统警告），改成左边一道黑竖线 + 一句话，像书页边的批注
+        l.setBackground(new LeftBar(dp(c, 3)));
+        l.setPadding(dp(c, 16), dp(c, 4), 0, dp(c, 4));
+        TextView t = Ui.text(c, text, 15, false);
+        t.setLineSpacing(0, 1.1f);
+        l.addView(t, weight(1));
+        TextView ok = Ui.text(c, "知道了", 14, false);
+        ok.setPaintFlags(ok.getPaintFlags() | Paint.UNDERLINE_TEXT_FLAG);
+        ok.setGravity(Gravity.CENTER);
+        ok.setPadding(dp(c, 14), 0, dp(c, 10), 0);
+        ok.setMinHeight(dp(c, 44));
+        ok.setClickable(true);
+        ok.setOnClickListener(new View.OnClickListener() { @Override public void onClick(View v) {
+            sp.edit().putBoolean("tip_" + key, true).apply();
+            l.setVisibility(View.GONE);
+        } });
+        fast(ok);
+        l.addView(ok);
+        return l;
+    }
+
     /** 设置行：左边中文 + 英文小字，右边一个控件；下面一条细线。 */
     static LinearLayout row(Context c, String zh, String en, final View control) {
         LinearLayout r = new LinearLayout(c);
         r.setOrientation(LinearLayout.HORIZONTAL);
         r.setGravity(Gravity.CENTER_VERTICAL);
-        r.setPadding(dp(c, 12), dp(c, 8), dp(c, 8), dp(c, 8));
+        r.setPadding(dp(c, 16), dp(c, 8), dp(c, 12), dp(c, 8));
         r.setMinimumHeight(dp(c, 60));
         LinearLayout left = new LinearLayout(c);
         left.setOrientation(LinearLayout.VERTICAL);
-        TextView t = Ui.text(c, zh, 17, true);
+        // 行标题用常规字重（规范：粗体只给页标题、分组标题、卡片标题和数字；以前每一行都是粗体，整页发黑、没有层次）
+        TextView t = Ui.text(c, zh, 17, false);
         left.addView(t);
         // 第二行本来是英文小字（全大写、10 号字、“显示英文小字”关掉就隐藏）。很多设置行在这里传的是中文说明：
         // 夹在里面的英文被转成大写（“直接进入 VERADROID”），字比同一组里别的行的说明小，关掉英文小字时说明整行消失。
         // 含中文的就按 navRow 的说明文字显示。
         if (en != null && !en.matches("[\\x00-\\x7F]*")) {
-            TextView h = Ui.text(c, en, 12, false);
+            en = brief(c, en);
+        }
+        if (en != null && !en.matches("[\\x00-\\x7F]*")) {
+            TextView h = Ui.text(c, en, 13, false);
             h.setSingleLine(false);
             h.setMaxLines(2);
             h.setEllipsize(TextUtils.TruncateAt.END);
+            h.setPadding(0, dp(c, 2), 0, 0);
             left.addView(h);
         } else left.addView(cap(c, en));
         r.addView(left, weight(1));
@@ -460,7 +672,7 @@ final class Blocks {
     }
 
     /** 竖排列表里两行之间的细线。 */
-    static View hair(Context c) { return Ui.rule(c, Math.max(1, stroke(c) - 1), Color.BLACK); }
+    static View hair(Context c) { return Ui.rule(c, hairline(c), Color.BLACK); }
     static View vrule(Context c) { View v = new View(c); v.setBackgroundColor(Color.BLACK); return v; }
 
     /** 统计小方块：英文小字、中文名、右下大数字。 */
@@ -468,8 +680,7 @@ final class Blocks {
         LinearLayout t = new LinearLayout(c);
         t.setOrientation(LinearLayout.HORIZONTAL);
         t.setGravity(Gravity.CENTER_VERTICAL);
-        t.setBackground(frame(c));
-        t.setPadding(dp(c, 10), dp(c, 8), dp(c, 10) + shade(c), dp(c, 8) + shade(c));
+        t.setPadding(0, dp(c, 8), dp(c, 12), dp(c, 8));   // 不套框：并排时调用方在中间放细竖线
         LinearLayout l = new LinearLayout(c);
         l.setOrientation(LinearLayout.VERTICAL);
         l.addView(cap(c, en));
@@ -488,9 +699,9 @@ final class Blocks {
     static LinearLayout stat(Context c, String value, String zh, String en) {
         LinearLayout t = new LinearLayout(c);
         t.setOrientation(LinearLayout.VERTICAL);
-        t.setBackground(frame(c));
-        t.setPadding(dp(c, 10), dp(c, 8), dp(c, 8) + shade(c), dp(c, 8) + shade(c));
-        TextView v = Ui.text(c, value, 20, true);
+        t.setPadding(0, dp(c, 6), dp(c, 8), dp(c, 6));   // 不套框：大数字 + 名字，并排时中间细竖线
+        TextView v = Ui.text(c, value, 30, false);
+        Fonts.title(v);   // 第八轮：数字用 Bookerly，像书里的页码
         v.setSingleLine(true);
         t.addView(v);
         TextView z = Ui.text(c, zh, 13, false);
@@ -509,21 +720,22 @@ final class Blocks {
         LinearLayout r = new LinearLayout(c);
         r.setOrientation(LinearLayout.HORIZONTAL);
         r.setGravity(Gravity.CENTER_VERTICAL);
-        r.setPadding(dp(c, 12), dp(c, 9), dp(c, 10), dp(c, 9));
-        r.setMinimumHeight(dp(c, 56));
+        r.setPadding(dp(c, 16), dp(c, 9), dp(c, 12), dp(c, 9));
+        r.setMinimumHeight(dp(c, 60));
         if (icon != null) {
             LinearLayout.LayoutParams ilp = lp(dp(c, 22), dp(c, 22));
-            ilp.rightMargin = dp(c, 12);
+            ilp.rightMargin = dp(c, 16);
             r.addView(new Icons.IconView(c, icon), ilp);
         }
         LinearLayout mid = new LinearLayout(c);
         mid.setOrientation(LinearLayout.VERTICAL);
         mid.setGravity(Gravity.LEFT);
-        TextView t = Ui.text(c, zh, 17, true);
+        TextView t = Ui.text(c, zh, 17, false);
         t.setGravity(Gravity.LEFT);
         mid.addView(t);
+        hint = brief(c, hint);
         if (hint != null) {
-            TextView h = Ui.text(c, hint, 12, false);
+            TextView h = Ui.text(c, hint, 13, false);
             h.setGravity(Gravity.LEFT);
             h.setSingleLine(false);
             h.setMaxLines(2);
@@ -532,7 +744,7 @@ final class Blocks {
             mid.addView(h);
         }
         r.addView(mid, weight(1));
-        r.addView(new Icons.IconView(c, Icons.Kind.CHEV_R), lp(dp(c, 18), dp(c, 18)));
+        r.addView(new Icons.IconView(c, Icons.Kind.CHEV_R), lp(dp(c, 14), dp(c, 14)));   // 右边的 › 小一号，只做提示
         r.setClickable(true);
         r.setOnClickListener(l);
         Blocks.fast(r);
@@ -542,9 +754,8 @@ final class Blocks {
     /** 方框里的图标按钮（页面右上角的“⋯”、设置页的返回）。 */
     static View squareButton(Context c, Icons.Kind k, View.OnClickListener l) {
         FrameLayout f = new FrameLayout(c);
-        f.setBackground(frame(c));
-        int s = dp(c, 44) + shade(c);
-        f.setPadding(0, 0, shade(c), shade(c));
+        // 不再套方框：页头右上角的返回 / ⋯ 只画图标（点按区域仍是 48dp 见方）。框只留给真正的按钮和卡片，页头更干净
+        int s = dp(c, 48) + shade(c);
         Icons.IconView iv = new Icons.IconView(c, k);
         f.addView(iv, new FrameLayout.LayoutParams(dp(c, 24), dp(c, 24), Gravity.CENTER));
         f.setLayoutParams(new LinearLayout.LayoutParams(s, s));
@@ -556,7 +767,7 @@ final class Blocks {
 
     /** 文字按钮：直角黑框，filled = 黑底白字。 */
     static TextView button(Context c, String s, boolean filled, View.OnClickListener l) {
-        TextView t = Ui.text(c, s, 16, true);
+        TextView t = Ui.text(c, s, Ui.BTN, filled);   // 第八轮：描边按钮常规字重，只有主按钮粗体
         t.setGravity(Gravity.CENTER);
         t.setTextColor(filled ? Color.WHITE : Color.BLACK);
         t.setBackground(filled ? plainFilled(c) : plain(c));
@@ -568,13 +779,85 @@ final class Blocks {
         return t;
     }
 
+    /**
+     * 子页面的页头（2026-12 重建）：左上角一行“‹ 我的”（写明回到哪一页，点按区 44dp 高），下面大标题，右边可以放一个按钮。
+     * 以前返回键是右上角一个孤零零的“‹”，和“⋯”在同一个位置，进了几层以后不知道会退到哪里。
+     * 回到哪一页的名字由调用方填（BlocksHome.show 每次显示时更新，标签上打了 BACK_TAG）。
+     */
+    static final String BACK_TAG = "blk_backlabel", TITLE_TAG = "blk_pagetitle";
+    static LinearLayout subHead(Context c, String backLabel, View.OnClickListener back, String zh, View right) {
+        LinearLayout h = new LinearLayout(c);
+        h.setOrientation(LinearLayout.VERTICAL);
+        h.setPadding(dp(c, 20), dp(c, 6), dp(c, 16), dp(c, 10));
+        LinearLayout b = new LinearLayout(c);
+        b.setOrientation(LinearLayout.HORIZONTAL);
+        b.setGravity(Gravity.CENTER_VERTICAL);
+        b.setPadding(0, 0, dp(c, 24), 0);
+        b.addView(new Icons.IconView(c, Icons.Kind.BACK), lp(dp(c, 18), dp(c, 18)));
+        TextView bl = Ui.text(c, backLabel == null ? "返回" : backLabel, 15, false);
+        bl.setTag(BACK_TAG);
+        bl.setSingleLine(true);
+        bl.setPadding(dp(c, 4), 0, 0, 0);
+        b.addView(bl);
+        b.setMinimumHeight(dp(c, 44));
+        b.setClickable(true);
+        b.setOnClickListener(back);
+        fast(b);
+        h.addView(b, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(c, 44)));
+        LinearLayout row = new LinearLayout(c);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        TextView t = Ui.text(c, zh, 30, false);
+        Fonts.title(t);   // 第八轮：页标题用宋体 / Bookerly
+        t.setTag(TITLE_TAG);
+        t.setSingleLine(true);
+        t.setEllipsize(TextUtils.TruncateAt.END);
+        row.addView(t, weight(1));
+        if (right != null) { headLinks(c, right); row.addView(right); }
+        h.addView(row, match());
+        return h;
+    }
+
+    /**
+     * 第二十轮：页头右边的按钮（“附近”“刷新”“全部删除”……）不再是胶囊，改成一个字一个字的链接，
+     * 像 Kindle 书库页顶上的“排序”“筛选”：页头只有标题是重的，动作是轻的。点按区照旧 48dp 高。
+     * 只处理普通按钮（有底框的 TextView，或者一排都是这种按钮）；图标按钮、开关之类不动。
+     */
+    static void headLinks(Context c, View v) {
+        if (v instanceof TextView) {
+            TextView t = (TextView) v;
+            if (t.getBackground() == null || !t.isClickable()) return;
+            t.setBackground(null);
+            t.setTextColor(Color.BLACK);
+            Fonts.apply(t, false);
+            t.setTextSize(Ui.textSp(16) * Ui.uiScale(c));
+            t.setPadding(dp(c, 24), 0, 0, 0);   // 留白放左边：几个链接之间隔开，最右一个和下面内容右边对齐
+            t.setMinHeight(dp(c, 48));
+            t.setMinimumHeight(dp(c, 48));
+            t.setGravity(Gravity.CENTER);
+            return;
+        }
+        if (!(v instanceof LinearLayout)) return;
+        LinearLayout l = (LinearLayout) v;
+        for (int i = 0; i < l.getChildCount(); i++) {
+            View k = l.getChildAt(i);
+            if (k instanceof TextView ? k.getBackground() == null || !k.isClickable() : k instanceof ViewGroup || k.isClickable()) return;   // 混着别的东西：不动
+        }
+        for (int i = 0; i < l.getChildCount(); i++) {
+            View k = l.getChildAt(i);
+            if (k instanceof TextView) headLinks(c, k);
+            else k.setLayoutParams(new LinearLayout.LayoutParams(0, 1));   // 按钮之间的空隙：链接自己有左右留白
+        }
+    }
+
     /** 页面最上面的标题区：英文小字一行（可以带数字，如 “LIBRARY / 12 BOOKS”）、大标题、右边一个方框按钮。 */
     static LinearLayout pageHead(Context c, String en, String zh, View right) {
         LinearLayout h = new LinearLayout(c);
         h.setOrientation(LinearLayout.HORIZONTAL);
         h.setGravity(Gravity.CENTER_VERTICAL);
-        h.setPadding(dp(c, 16), dp(c, 6), dp(c, 16), dp(c, 6));
-        LinearLayout l = titled(c, en, zh, 26, true);
+        h.setPadding(dp(c, 20), dp(c, 18), dp(c, 16), dp(c, 10));
+        LinearLayout l = titled(c, en, zh, 32, false);   // 大标题常规字重，靠字号和留白撑场面
+        Fonts.title((TextView) l.getChildAt(1));   // 第八轮：宋体 / Bookerly
         h.addView(l, weight(1));
         if (right != null) h.addView(right);
         return h;
@@ -586,16 +869,9 @@ final class Blocks {
      * 和“我的”下面的设置页同一个样子。
      */
     static LinearLayout activityHead(final android.app.Activity a, String en, String zh, View extra) {
-        LinearLayout right = new LinearLayout(a);
-        right.setGravity(Gravity.CENTER_VERTICAL);
-        if (extra != null) {
-            right.addView(extra);
-            View sp = new View(a);
-            right.addView(sp, lp(dp(a, 10), 1));
-        }
-        right.addView(squareButton(a, Icons.Kind.BACK, new View.OnClickListener() { @Override public void onClick(View v) { a.onBackPressed(); } }));
-        LinearLayout h = pageHead(a, en, zh, right);
-        h.setPadding(dp(a, 16), dp(a, 10), dp(a, 16), dp(a, 8));
+        // 返回在左上角（“‹ 返回”），右边只放这一页自己的按钮
+        LinearLayout h = subHead(a, "返回", new View.OnClickListener() { @Override public void onClick(View v) { a.onBackPressed(); } }, zh, extra);
+        h.setPadding(dp(a, 16), dp(a, 2), dp(a, 16), dp(a, 8));
         return h;
     }
 
@@ -605,7 +881,7 @@ final class Blocks {
      * 状态栏的占位窗口在的时候，系统已经把顶部让出来了（窗口的 inset），这里不能再让一次。
      */
     static int statusInset(android.app.Activity a) {
-        if (a instanceof StatsActivity || a instanceof StorageActivity || a instanceof BackupActivity || a instanceof StoreActivity || a instanceof FontStoreActivity || a instanceof InboxActivity
+        if (a instanceof StatsActivity || a instanceof StorageActivity || a instanceof BackupActivity || a instanceof StoreActivity || a instanceof FontStoreActivity || a instanceof InboxActivity || a instanceof HomeLibraryActivity
             || a instanceof TransferActivity || a instanceof HomeActivity || a instanceof LockSettingsActivity || a instanceof ScreensaverActivity
             || a instanceof WifiActivity || a instanceof BluetoothActivity || a instanceof HostSettingsActivity || a instanceof AppDisplayActivity || a instanceof FilePickerActivity) return 0;
         try { if (!Store.prefs(a, "home").getBoolean("statusbar", false)) return 0; } catch (Throwable ignored) { }
@@ -639,6 +915,7 @@ final class Blocks {
         final Pager pager = new Pager(c, new Pager.Listener() {
             @Override public void onPage(int dir) { swipe(cc, dir > 0 ? DIR_UP : DIR_DOWN, KIND_LIST); if (sv.page(dir)) sv.firePage(); }
         });
+        jumpOnMid(c, pager, sv);
         LinearLayout.LayoutParams pp = match();
         pp.topMargin = dp(c, 6);
         box.addView(pager, pp);
@@ -700,12 +977,28 @@ final class Blocks {
     }
 
     /**
+     * 点翻页条中间的“2 / 5”：列出所有页，点哪页直接到哪页（以前要一下一下点“下一页”）。只有两页时直接翻到另一页。
+     */
+    static void jumpOnMid(final Context c, final Pager pager, final PageScrollView sv) {
+        pager.onMidTap(new View.OnClickListener() { @Override public void onClick(View v) {
+            final int n = sv.pages(), cur = sv.currentPage();
+            if (n <= 1) return;
+            if (n == 2 || !(c instanceof android.app.Activity)) { if (sv.goPage(cur < n ? cur + 1 : 1)) sv.firePage(); return; }
+            String[] items = new String[n];
+            for (int i = 0; i < n; i++) items[i] = "第 " + (i + 1) + " 页";
+            new VeraDialog.Builder((android.app.Activity) c).title("跳到第几页").selected(cur - 1).items(items, new VeraDialog.OnPick() {
+                @Override public void onPick(int w) { if (sv.goPage(w + 1)) sv.firePage(); }
+            }).negative("取消", null).show();
+        } });
+    }
+
+    /**
      * 老样子的简单页（大标题、中间一个列表、最下面一排“返回 / 刷新…”）在方块风格下换装：
      * 大标题换成方块页头（右边返回方块），最下面那排去掉“返回”、其余按钮等宽；能拖着滚的 ScrollView 换成整页翻 + 翻页条。
      * 经典风格什么都不做。actions 的第一个按钮必须是“返回”。
      */
     static void restyle(android.app.Activity a, LinearLayout page, TextView title, LinearLayout actions, String en) {
-        if (!on(a)) return;
+        if (!on(a)) { classicHead(a, page, title, actions); return; }
         String zh = String.valueOf(title.getText());
         page.removeView(title);
         headInto(a, page, en, zh, null);
@@ -717,7 +1010,7 @@ final class Blocks {
                 actions.getChildAt(i).setLayoutParams(lp);
             }
             if (actions.getChildCount() == 0) page.removeView(actions);
-            else { actions.setPadding(0, dp(a, 10), 0, 0); }
+            else { actions.setPadding(0, dp(a, 10), 0, 0); toolbar(a, actions); }
         }
         for (int i = 0; i < page.getChildCount(); i++) {
             View ch = page.getChildAt(i);
@@ -728,6 +1021,95 @@ final class Blocks {
                 page.removeViewAt(i);
                 page.addView(paged(a, content), i, lp);
             }
+        }
+    }
+
+    /**
+     * 第十五轮：页面底下那排按钮（同步 / 搜索 / 应用更新……）改成一条扁平工具条：上面一条细线，按钮去掉胶囊框、常规字，
+     * 中间用短竖线隔开——像 Kindle 阅读页底下的工具栏。以前一排三四颗粗体胶囊（有的还是黑底），比页面内容还抢眼。
+     */
+    static void toolbar(Context c, LinearLayout actions) {
+        java.util.List<View> items = new java.util.ArrayList<View>();
+        for (int i = 0; i < actions.getChildCount(); i++) items.add(actions.getChildAt(i));
+        for (View v : items) if (!(v instanceof TextView)) return;   // 不是一排普通按钮的就不动
+        actions.removeAllViews();
+        actions.setBackground(new Open(hairline(c), 0));
+        actions.setPadding(0, dp(c, 4), 0, 0);
+        for (int i = 0; i < items.size(); i++) {
+            TextView t = (TextView) items.get(i);
+            if (i > 0) {
+                View sep = vrule(c);
+                sep.setTag(TB_SEP);
+                LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(hairline(c), dp(c, 24));
+                sp.gravity = Gravity.CENTER_VERTICAL;
+                actions.addView(sep, sp);
+            }
+            t.setBackground(null);
+            t.setTextColor(Color.BLACK);
+            Fonts.apply(t, false);
+            t.setTextSize(Ui.textSp(16) * Ui.uiScale(c));
+            t.setMinHeight(dp(c, 52));
+            t.setMinimumHeight(dp(c, 52));
+            t.setGravity(Gravity.CENTER);
+            actions.addView(t, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        }
+        // 第二十八轮：按钮后来被隐藏（家庭书库的“返回”“搜索”）时，它旁边的竖线也要跟着收，不然底栏一头挂着一道孤零零的竖线
+        fixSeps(actions);
+        final LinearLayout bar = actions;
+        actions.getViewTreeObserver().addOnGlobalLayoutListener(new android.view.ViewTreeObserver.OnGlobalLayoutListener() {
+            @Override public void onGlobalLayout() { fixSeps(bar); }
+        });
+    }
+
+    private static final Object TB_SEP = new Object();
+
+    /** 竖线只在“前面有看得见的按钮、后面这个按钮也看得见”时显示。 */
+    static void fixSeps(LinearLayout bar) {
+        boolean seen = false;
+        for (int i = 0; i < bar.getChildCount(); i++) {
+            View v = bar.getChildAt(i);
+            if (v.getTag() == TB_SEP) {
+                View next = i + 1 < bar.getChildCount() ? bar.getChildAt(i + 1) : null;
+                int vis = seen && next != null && next.getVisibility() == View.VISIBLE ? View.VISIBLE : View.GONE;
+                if (v.getVisibility() != vis) v.setVisibility(vis);
+            } else if (v.getVisibility() == View.VISIBLE) seen = true;
+        }
+    }
+
+    /** 经典风格的页头尺寸：所有单独页面一样（返回键 28、标题 24 粗体、下面 2 px 黑线），见 classicHead / Wi-Fi / 蓝牙。 */
+    static final int CLASSIC_BACK = 28, CLASSIC_TITLE = 24;
+
+    /**
+     * 经典风格下，“大标题 + 底部一排按钮（第一个是返回）”的老页面换成和 Wi-Fi、蓝牙一样的“‹ 标题”顶栏 + 一条线，
+     * 底栏里的“返回”拿掉（返回在顶栏左边），剩下的按钮平分一行。以前这些页面标题 30、别的页面 24，返回键有的在上有的在下。
+     */
+    static void classicHead(final android.app.Activity a, LinearLayout page, TextView title, LinearLayout actions) {
+        int at = page.indexOfChild(title);
+        if (at < 0) return;
+        String zh = String.valueOf(title.getText());
+        page.removeView(title);
+        LinearLayout hd = new LinearLayout(a);
+        hd.setOrientation(LinearLayout.HORIZONTAL);
+        hd.setGravity(Gravity.CENTER_VERTICAL);
+        hd.addView(Icons.bar(a, Icons.Kind.BACK, CLASSIC_BACK, new View.OnClickListener() { @Override public void onClick(View v) { a.onBackPressed(); } }));
+        TextView t = Ui.text(a, zh, CLASSIC_TITLE, true);
+        t.setPadding(dp(a, 10), 0, 0, 0);
+        hd.addView(t, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        hd.setPadding(0, dp(a, 4), 0, dp(a, 4));
+        page.addView(hd, at);
+        View r = Ui.rule(a, 2, android.graphics.Color.BLACK);
+        page.addView(r, at + 1);
+        View gap = new View(a);
+        page.addView(gap, at + 2, new LinearLayout.LayoutParams(1, dp(a, 6)));
+        if (actions != null && actions.getChildCount() > 0) {
+            actions.removeViewAt(0);
+            for (int i = 0; i < actions.getChildCount(); i++) {
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
+                lp.leftMargin = i == 0 ? 0 : dp(a, 8);
+                actions.getChildAt(i).setLayoutParams(lp);
+            }
+            if (actions.getChildCount() == 0) page.removeView(actions);
+            else actions.setPadding(0, dp(a, 8), 0, 0);
         }
     }
 
@@ -747,29 +1129,29 @@ final class Blocks {
     static LinearLayout boxed(Context c, View... views) {
         LinearLayout l = new LinearLayout(c);
         l.setOrientation(LinearLayout.VERTICAL);
-        l.setBackground(frameDouble(c));
-        int ip = dp(c, 12) + stroke(c);
-        l.setPadding(ip, ip, ip + shade(c), ip + shade(c));
+        // 2026-12 重建：不再是带投影的双线框，上下各一条细线夹住（和首页“继续阅读”、我的页同一套开放式版面）
+        l.setBackground(new Open(hairline(c), hairline(c)));
+        l.setPadding(0, dp(c, 14), 0, dp(c, 14));
         for (View v : views) { if (v.getParent() != null) ((ViewGroup) v.getParent()).removeView(v); l.addView(v, match()); }
         return l;
     }
 
     /** 列表里的小标题：方块风格是黑底白字的标题条，经典风格是粗体字。 */
     static TextView sectionTitle(Context c, String s, float classicSp) {
-        if (on(c)) {
-            TextView h = header(c, s);
-            LinearLayout.LayoutParams lp = gap(c, 12);
-            lp.bottomMargin = dp(c, 4);
+        if (on(c)) {   // 栏目头 + 粗线（以前黑底白字标题条）
+            TextView h = sectionText(c, s);
+            LinearLayout.LayoutParams lp = match();
+            lp.bottomMargin = dp(c, 2);
             h.setLayoutParams(lp);
             return h;
         }
-        TextView h = Ui.text(c, s, classicSp, true);
+        TextView h = Ui.text(c, s, Ui.T_SUB, true);   // 经典风格的小节标题统一 18（以前各页传 15 / 16 / 20 / 22）
         h.setPadding(0, dp(c, 10), 0, dp(c, 4));
         return h;
     }
 
     /** 列表里两行之间的线：方块风格是黑色细线，经典风格是浅灰线。 */
-    static View sep(Context c) { return on(c) ? hair(c) : Ui.rule(c, 1, Color.LTGRAY); }
+    static View sep(Context c) { return hair(c); }   // 两种风格都是 1 像素黑细线（以前经典风格是浅灰线）
 
     /**
      * 盖在别的页面上的单子（切换应用、每个应用的显示效果）：双线框 + 投影，左右上下留 16dp 透明的边，框整个看得见。
@@ -791,20 +1173,13 @@ final class Blocks {
     }
 
     /** 分组框：黑底标题条（title 为 null 时没有）+ 带投影的外框，里面的行用 {@link #addRow} 加（行之间细线）。 */
-    static LinearLayout group(Context c, String title) {
-        LinearLayout g = new LinearLayout(c);
-        g.setOrientation(LinearLayout.VERTICAL);
-        g.setBackground(frame(c));
-        int st = stroke(c), sh = shade(c);
-        g.setPadding(st, st, st + sh, st + sh);
-        if (title != null) { TextView t = header(c, title); t.setTag(GROUP_HEAD); g.addView(t); }
-        return g;
-    }
+    static LinearLayout group(Context c, String title) { return openGroup(c, null, title); }   // 2026-12 重建：分组不再套框
     private static final Object GROUP_HEAD = new Object();
 
     static void addRow(LinearLayout g, View row) {
         int n = g.getChildCount();
         if (n > 0 && !(n == 1 && g.getChildAt(0).getTag() == GROUP_HEAD)) g.addView(hair(g.getContext()));
+        if (g.getBackground() instanceof Open) flush(row);
         g.addView(row, match());
     }
 
@@ -838,9 +1213,7 @@ final class Blocks {
             setOrientation(VERTICAL);
             list = new LinearLayout(c);
             list.setOrientation(VERTICAL);
-            list.setBackground(frameDouble(c));
-            int ip = dp(c, 4) + stroke(c);
-            list.setPadding(ip, ip, ip + shade(c), ip + shade(c));
+            list.setBackground(new Open(hairline(c), hairline(c)));   // 分页列表不套双线框：上下各一道细线，行间细线
             PagedBox pbox = new PagedBox(c);
             pbox.setOrientation(VERTICAL);
             pbox.setListener(new PagedBox.Listener() { @Override public void onPage(int dir) { turn(dir); } });
@@ -924,11 +1297,30 @@ final class Blocks {
 
     // ------------------------------------------------------------------ switch（方块开关）
 
-    /** 方框开关：开 = 右半边一个实心黑方块，关 = 左半边一个空心小方块。点一下切换，只重画它自己。 */
+    /**
+     * 开关（两种界面风格共用这一种画法，见 {@link Icons.Toggle}）：胶囊形，关 = 细框 + 左边一个黑色圆点，
+     * 开 = 实心黑胶囊 + 右边一个白色圆点。和 Kindle 原生 / iOS 的开关一个读法；控件 44dp 高（点按区域），胶囊本身 28dp。
+     */
+    static void drawPill(Canvas c, Paint p, Context ctx, int w, int h, boolean on) {
+        int st = stroke(ctx);
+        float ph = dp(ctx, 28), pw = Math.min(w, dp(ctx, 52));
+        float l = w - pw, t = (h - ph) / 2f, r = w, b = t + ph, rad = ph / 2f;
+        p.setAntiAlias(true);
+        p.setColor(Color.BLACK);
+        android.graphics.RectF rf = new android.graphics.RectF(l + st / 2f, t + st / 2f, r - st / 2f, b - st / 2f);
+        if (on) { p.setStyle(Paint.Style.FILL); c.drawRoundRect(rf, rad, rad, p); }
+        else { p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(st); c.drawRoundRect(rf, rad, rad, p); }
+        float kr = ph / 2f - dp(ctx, 5), cy = (t + b) / 2f, cx = on ? r - ph / 2f : l + ph / 2f;
+        p.setStyle(Paint.Style.FILL);
+        p.setColor(on ? Color.WHITE : Color.BLACK);
+        c.drawCircle(cx, cy, kr, p);
+    }
+
+    /** 胶囊开关，见 {@link #drawPill}。点一下切换，只重画它自己。 */
     static final class Switch extends View {
         private boolean on;
         private final Icons.Toggle.Listener l;
-        private final Paint p = new Paint();
+        private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
         Switch(Context c, boolean on, Icons.Toggle.Listener l) {
             super(c);
             this.on = on; this.l = l;
@@ -938,15 +1330,8 @@ final class Blocks {
         }
         boolean isOn() { return on; }
         void set(boolean v) { if (v != on) { on = v; invalidate(); } }
-        @Override protected void onMeasure(int w, int h) { setMeasuredDimension(dp(getContext(), 64), dp(getContext(), 36)); }
-        @Override protected void onDraw(Canvas c) {
-            int w = getWidth(), h = getHeight(), st = stroke(getContext()), g = dp(getContext(), 5);
-            p.setColor(Color.BLACK); p.setStyle(Paint.Style.FILL);
-            c.drawRect(0, 0, w, st, p); c.drawRect(0, h - st, w, h, p); c.drawRect(0, 0, st, h, p); c.drawRect(w - st, 0, w, h, p);
-            int side = h - 2 * g;
-            if (on) c.drawRect(w - g - side, g, w - g, h - g, p);
-            else { p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(st); c.drawRect(g + st / 2f, g + st / 2f, g + side - st / 2f, h - g - st / 2f, p); }
-        }
+        @Override protected void onMeasure(int w, int h) { setMeasuredDimension(dp(getContext(), 60), dp(getContext(), 44)); }
+        @Override protected void onDraw(Canvas c) { drawPill(c, p, getContext(), getWidth(), getHeight(), on); }
     }
 
     // ------------------------------------------------------------------ stepper “‹ 值 ›”
@@ -968,7 +1353,10 @@ final class Blocks {
             setOrientation(HORIZONTAL);
             setGravity(Gravity.CENTER_VERTICAL);
             int h = dp(c, 44);
+            // 一整个细框胶囊“‹ │ 值 │ ›”：以前中间的值是 136dp 宽的实心黑块，设置页一排下来全是大黑块（墨水屏上又重又容易留残影）
+            setBackground(plain(c));
             addView(arrow(c, Icons.Kind.BACK, -1), new LinearLayout.LayoutParams(dp(c, 44), h));
+            addView(sepLine(c), new LinearLayout.LayoutParams(hairline(c), dp(c, 24)));
             value = Ui.text(c, labels[this.index], 15, true);
             value.setGravity(Gravity.CENTER);
             value.setSingleLine(false);
@@ -976,22 +1364,24 @@ final class Blocks {
             value.setMinHeight(h);
             value.setPadding(dp(c, 4), dp(c, 2), dp(c, 4), dp(c, 2));
             value.setEllipsize(TextUtils.TruncateAt.END);
-            value.setBackground(plainFilled(c));
-            value.setTextColor(Color.WHITE);
+            value.setTextColor(Color.BLACK);
             value.setClickable(true);
             value.setOnClickListener(new OnClickListener() { @Override public void onClick(View v) {
                 if (Stepper.this.labels.length <= 1) return;
+                // 三档以上：点中间的值（或整行）弹出全部选项，一眼看到、一次点中（以前要一下一下往后轮，轮过头还得从头再来）。
+                // 两档的还是点一下换另一档；左右箭头照旧一次走一格
+                if (Stepper.this.labels.length >= 3 && getContext() instanceof android.app.Activity) { pick((android.app.Activity) getContext()); return; }
                 if (wrap || Stepper.this.index + 1 < Stepper.this.labels.length) step(1);
                 else {
                     Stepper.this.index = 0;
-                    value.setText(Stepper.this.labels[0]);
+                    value.setText(L.t(Stepper.this.labels[0]));
                     if (listener != null) listener.onStep(0);
                 }
             } });
             Blocks.fast(value);
             LinearLayout.LayoutParams vp = new LinearLayout.LayoutParams(dp(c, 136), ViewGroup.LayoutParams.WRAP_CONTENT);
-            vp.leftMargin = dp(c, 4); vp.rightMargin = dp(c, 4);
             addView(value, vp);
+            addView(sepLine(c), new LinearLayout.LayoutParams(hairline(c), dp(c, 24)));
             addView(arrow(c, Icons.Kind.CHEV_R, 1), new LinearLayout.LayoutParams(dp(c, 44), h));
         }
 
@@ -1003,25 +1393,38 @@ final class Blocks {
 
         void setValueWidth(int dpw) { value.getLayoutParams().width = dp(getContext(), dpw); }
 
+        private static View sepLine(Context c) { View v = vrule(c); return v; }
+
         /** 整行点按（{@link Blocks#rowAction}）：和点中间的值一样。 */
         void tap() { value.performClick(); }
 
         private View arrow(Context c, Icons.Kind k, final int dir) {
             FrameLayout f = new FrameLayout(c);
-            f.setBackground(plain(c));
-            f.addView(new Icons.IconView(c, k), new FrameLayout.LayoutParams(dp(c, 18), dp(c, 18), Gravity.CENTER));
+            f.addView(new Icons.IconView(c, k), new FrameLayout.LayoutParams(dp(c, 16), dp(c, 16), Gravity.CENTER));
             f.setClickable(true);
             f.setOnClickListener(new OnClickListener() { @Override public void onClick(View v) { step(dir); } });
             Blocks.fast(f);
             return f;
         }
 
+        private void pick(android.app.Activity act) {
+            new VeraDialog.Builder(act).items(labels, new VeraDialog.OnPick() {
+                @Override public void onPick(int i) {
+                    if (i == index || i < 0 || i >= labels.length) return;
+                    index = i;
+                    value.setText(L.t(labels[index]));
+                    if (listener != null) listener.onStep(index);
+                }
+            }).selected(index).show();
+        }
+
         void step(int dir) {
             int n = index + dir;
-            if (wrap) n = (n + labels.length) % labels.length;
+            // 走到头接着从另一头开始（#218：选项多的时候不用一路点回去）
+            n = (n + labels.length) % labels.length;
             if (n < 0 || n >= labels.length || n == index) return;
             index = n;
-            value.setText(labels[index]);
+            value.setText(L.t(labels[index]));
             if (listener != null) listener.onStep(index);
         }
 
@@ -1029,7 +1432,7 @@ final class Blocks {
             i = Math.max(0, Math.min(labels.length - 1, i));
             if (i == index) return;
             index = i;
-            value.setText(labels[index]);
+            value.setText(L.t(labels[index]));
         }
 
         int index() { return index; }
@@ -1067,26 +1470,27 @@ final class Blocks {
         void showValue() { labelMode = 2; p.setTextSize(dp(getContext(), 14)); invalidate(); }
 
         @Override protected void onMeasure(int w, int h) {
-            setMeasuredDimension(MeasureSpec.getSize(w), dp(getContext(), 34));
+            setMeasuredDimension(MeasureSpec.getSize(w), dp(getContext(), 30));   // 略矮一点（以前 34dp），一排 24 格不那么像一堵墙
         }
 
         private int labelW() {
             if (labelMode == 0) return 0;
-            return dp(getContext(), labelMode == 2 ? 28 : 40);
+            return dp(getContext(), labelMode == 2 ? 36 : 48);   // 含和轨道之间的 8dp 空隙
         }
 
         @Override protected void onDraw(Canvas c) {
+            // 2026-12 重建：一条细框圆角轨道 + 黑色填充（以前一排 24 个小方块，像一堵墙）。点哪里到哪里的逻辑不变（按格子换算）
             int w = getWidth() - labelW(), h = getHeight();
-            int g = blocks > 16 ? Math.max(1, dp(getContext(), 2)) : dp(getContext(), 3);
-            float bw = (w - g * (blocks - 1)) / (float) blocks;
+            int th = dp(getContext(), 14), st = stroke(getContext());
+            float top = (h - th) / 2f, rad = th / 2f;
             int filled = Math.round(level * blocks / (float) max);
-            float sw = blocks > 16 ? 1.5f : 2f;
-            for (int i = 0; i < blocks; i++) {
-                float x = i * (bw + g);
-                p.setColor(Color.BLACK);
-                if (i < filled) { p.setStyle(Paint.Style.FILL); c.drawRect(x, 2, x + bw, h - 2, p); }
-                else { p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(sw); c.drawRect(x + 1, 3, x + bw - 1, h - 3, p); }
-            }
+            float fx = w * filled / (float) blocks;
+            p.setAntiAlias(true);
+            p.setColor(Color.BLACK);
+            if (fx > 0) { p.setStyle(Paint.Style.FILL); c.drawRoundRect(new android.graphics.RectF(0, top, Math.max(th, fx), top + th), rad, rad, p); }
+            p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(st);
+            c.drawRoundRect(new android.graphics.RectF(st / 2f, top + st / 2f, w - st / 2f, top + th - st / 2f), rad, rad, p);
+            p.setAntiAlias(false);
             if (labelMode != 0) {
                 p.setStyle(Paint.Style.FILL);
                 String s = labelMode == 2 ? String.valueOf(level) : ((level * 100 / max) + "%");
@@ -1153,9 +1557,49 @@ final class Blocks {
         }
     }
 
+    /** 阅读进度：一道 1 像素细轨道，读过的部分是一条 4dp 的黑条（不画框）。 */
+    static final class Progress extends View {
+        private final Paint p = new Paint();
+        private int pct;
+        Progress(Context c, int pct) { super(c); this.pct = Math.max(0, Math.min(100, pct)); p.setColor(Color.BLACK); }
+        @Override protected void onDraw(Canvas c) {
+            int w = getWidth(), h = getHeight(), hl = hairline(getContext()), bar = dp(getContext(), 4);
+            int mid = h / 2;
+            c.drawRect(0, mid - hl / 2f, w, mid - hl / 2f + hl, p);
+            if (pct > 0) c.drawRect(0, mid - bar / 2, Math.max(bar, w * pct / 100), mid - bar / 2 + bar, p);
+        }
+    }
+
     // ------------------------------------------------------------------ segmented tabs
 
     /** 连在一起的几格，选中的那格黑底白字（文件页的“最近 / 书籍 / 图片 / 笔记”、刷新档位）。 */
+    /** 圆角框里放方形内容（封面、缩略图）：内容按圆角裁掉，边框画在最上面。 */
+    static final class RoundBox extends android.widget.FrameLayout {
+        RoundBox(Context c) { super(c); int st = hairline(c); setBackground(new Frame(c, st, false)); setPadding(st, st, st, st); }   // 封面 / 缩略图：1 像素细框
+        @Override protected void dispatchDraw(Canvas c) {
+            Frame f = (Frame) getBackground();
+            c.save(); f.clipInside(c, getWidth(), getHeight());
+            super.dispatchDraw(c);
+            c.restore();
+            f.strokeOver(c, getWidth(), getHeight());
+        }
+    }
+
+    /** 分段条里选中的那格：离外框内缩 3dp 的黑色圆角块（像 iOS 的分段控件），不再整格涂满到边。 */
+    static final class Knob extends android.graphics.drawable.Drawable {
+        private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final int in, rad;
+        Knob(Context c) { in = dp(c, 3); rad = 0; p.setColor(Color.BLACK); }
+        @Override public void draw(Canvas c) {
+            android.graphics.Rect b = getBounds();
+            float r = (b.height() - 2f * in) / 2f;   // 胶囊形，和外框一样
+            c.drawRoundRect(new android.graphics.RectF(b.left + in, b.top + in, b.right - in, b.bottom - in), r, r, p);
+        }
+        @Override public void setAlpha(int a) { }
+        @Override public void setColorFilter(android.graphics.ColorFilter f) { }
+        @Override public int getOpacity() { return android.graphics.PixelFormat.TRANSLUCENT; }
+    }
+
     static final class SegBar extends LinearLayout {
         interface Listener { void onPick(int i); }
         private final TextView[] cells;
@@ -1166,9 +1610,9 @@ final class Blocks {
             super(c);
             listener = l;
             setOrientation(HORIZONTAL);
-            setBackground(frame(c));
+            setBackground(new Frame(c, hairline(c), false).pill(c));   // 外框细线胶囊，里面的黑胶囊表示选中
             int st = stroke(c);
-            setPadding(st, st, st + shade(c), st + shade(c));
+            setPadding(st, st, st, st);
             cells = new TextView[labels.length];
             float textSp = labels.length >= 4 ? 14 : 15;
             int barH = dp(c, 46);
@@ -1184,9 +1628,9 @@ final class Blocks {
                 Blocks.fast(t);
                 cells[i] = t;
                 LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, barH, 1);
-                if (i > 0) { View sep = new View(c); sep.setBackgroundColor(Color.BLACK); addView(sep, new LinearLayout.LayoutParams(2, barH)); }
-                addView(t, p);
+                addView(t, p);   // 格子之间不再画竖线：选中的那格是一块内缩的黑色圆角，其余是白底黑字
             }
+            selected = Integer.MIN_VALUE;   // 一排都不选（sel=-1）时也要走一遍 select，把字重设成常规
             select(sel);
         }
 
@@ -1195,9 +1639,66 @@ final class Blocks {
             selected = i;
             for (int k = 0; k < cells.length; k++) {
                 boolean on = k == i;
-                cells[k].setBackgroundColor(on ? Color.BLACK : Color.WHITE);
-                cells[k].setTextColor(on ? Color.WHITE : Color.BLACK);
+                if (tabs) {   // 文字标签：选中的粗体 + 字下面一道短黑线
+                    cells[k].setBackground(on ? new Underline(getContext()) : null);
+                    cells[k].setTextColor(Color.BLACK);
+                } else {
+                    cells[k].setBackground(on ? new Knob(getContext()) : null);
+                    cells[k].setTextColor(on ? Color.WHITE : Color.BLACK);
+                }
+                Fonts.apply(cells[k], on);   // 选中的粗体，其余常规：一排字不再一样黑
             }
+        }
+
+        /**
+         * 第九轮：改成 Kindle 书库那样的一排文字标签（左对齐、不等宽），当前的粗体 + 下面一道黑线，整排下面一条细线。
+         * 页面导航（文件页的“最近 / 书籍 / 图片 / 笔记”）用；设置里的选项仍是胶囊分段条。
+         */
+        /**
+         * 第十二轮：设置页的选项用“去掉外框”的分段——只有选中的那一档是一颗黑胶囊，其余是普通的字。
+         * 一页好几排时不再是好几条长长的空心胶囊叠在一起；点按区域不变（每档仍是等宽的一格）。
+         */
+        SegBar chips() {
+            setBackground(null);
+            return this;
+        }
+
+        private boolean tabs;
+        SegBar tabs() {
+            tabs = true;
+            Context c = getContext();
+            setBackground(new Open(0, hairline(c)));
+            setPadding(0, 0, 0, 0);
+            for (TextView t : cells) {
+                t.setTextSize(Ui.textSp(17) * Ui.uiScale(c));
+                t.setPadding(0, dp(c, 10), 0, dp(c, 12));
+                LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                p.rightMargin = dp(c, 28);
+                t.setLayoutParams(p);
+            }
+            int s = selected; selected = -1; select(s);
+            return this;
+        }
+
+        /** 标签下面的短黑线（字宽，3dp 高，贴着底边）。 */
+        static final class Underline extends android.graphics.drawable.Drawable {
+            private final Paint p = new Paint();
+            private final int h;
+            Underline(Context c) { h = dp(c, 3); p.setColor(Color.BLACK); }
+            @Override public void draw(Canvas c) { android.graphics.Rect b = getBounds(); c.drawRect(b.left, b.bottom - h, b.right, b.bottom, p); }
+            @Override public void setAlpha(int a) { }
+            @Override public void setColorFilter(android.graphics.ColorFilter f) { }
+            @Override public int getOpacity() { return android.graphics.PixelFormat.TRANSLUCENT; }
+        }
+
+        @Override protected void dispatchDraw(Canvas c) {
+            if (getBackground() instanceof Frame) {
+                Frame f = (Frame) getBackground();
+                c.save(); f.clipInside(c, getWidth(), getHeight());
+                super.dispatchDraw(c);
+                c.restore();
+                f.strokeOver(c, getWidth(), getHeight());
+            } else super.dispatchDraw(c);
         }
 
         int selected() { return selected; }
@@ -1223,23 +1724,21 @@ final class Blocks {
             super(c);
             setOrientation(HORIZONTAL);
             setGravity(Gravity.CENTER_VERTICAL);
-            setBackground(frame(c));
+            // 不再套整条外框、页码也不再是黑底反白：两头是文字按钮，中间“2 / 5”（当前页粗体）。像 Kindle 书库底部的页码
+            setBackground(new TopRule(hairline(c)));
             setPadding(0, 0, shade(c), shade(c));
-            int h = dp(c, 44);
-            addView(pageBtn(c, "‹ 上一页", -1, l), new LinearLayout.LayoutParams(dp(c, 108), h));
-            addView(vrule(c), new LinearLayout.LayoutParams(stroke(c), h));
+            int h = dp(c, 48);
+            addView(pageBtn(c, "‹ 上一页", -1, l), new LinearLayout.LayoutParams(dp(c, 116), h));
+            addView(new View(c), new LinearLayout.LayoutParams(0, h));
             LinearLayout mid = new LinearLayout(c);
             mid.setGravity(Gravity.CENTER);
-            cur = Ui.text(c, "1", 14, true);
-            cur.setTextColor(Color.WHITE);
-            cur.setBackgroundColor(Color.BLACK);
-            cur.setPadding(dp(c, 6), 0, dp(c, 6), 0);
+            cur = Ui.text(c, "1", 15, true);
             mid.addView(cur);
-            total = Ui.text(c, " / 1", 14, false);
+            total = Ui.text(c, " / 1", 15, false);
             mid.addView(total);
             addView(mid, new LinearLayout.LayoutParams(0, h, 1));
-            addView(vrule(c), new LinearLayout.LayoutParams(stroke(c), h));
-            addView(pageBtn(c, "下一页 ›", 1, l), new LinearLayout.LayoutParams(dp(c, 108), h));
+            addView(new View(c), new LinearLayout.LayoutParams(0, h));
+            addView(pageBtn(c, "下一页 ›", 1, l), new LinearLayout.LayoutParams(dp(c, 116), h));
         }
 
         private View pageBtn(Context c, String label, final int dir, final Listener l) {
@@ -1257,17 +1756,25 @@ final class Blocks {
 
         void set(int page1, int pages) {
             String a = String.valueOf(page1), b = " / " + pages;
-            if (!a.contentEquals(cur.getText())) cur.setText(a);
-            if (!b.contentEquals(total.getText())) total.setText(b);
+            a = L.t(a); if (!a.contentEquals(cur.getText())) cur.setText(a);
+            b = L.t(b); if (!b.contentEquals(total.getText())) total.setText(b);
             // 第一页的“上一页”、最后一页的“下一页”变灰、点了没反应（以前末页“下一页”和别的页一样黑，看着还能翻）
             edge(getChildAt(0), page1 > 1);
             edge(getChildAt(4), page1 < pages);
         }
 
+        /** 中间显示一段文字（日历：“本月”“2 月前”），两头按钮按 prev / next 决定能不能点。 */
+        void label(String text, boolean prev, boolean next) {
+            text = L.t(text); if (!text.contentEquals(cur.getText())) cur.setText(text);
+            if (total.length() > 0) total.setText("");
+            edge(getChildAt(0), prev);
+            edge(getChildAt(4), next);
+        }
+
         private static void edge(View v, boolean on) {
             if (!(v instanceof TextView)) return;
             TextView t = (TextView) v;
-            int col = on ? Color.BLACK : 0xFFAAAAAA;
+            int col = on ? Color.BLACK : Color.TRANSPARENT;   // 到头了直接不显示（不用灰字）
             if (t.getCurrentTextColor() != col) t.setTextColor(col);
             if (t.isEnabled() != on) t.setEnabled(on);
         }
@@ -1276,44 +1783,54 @@ final class Blocks {
     // ------------------------------------------------------------------ bottom navigation
 
     /** 底部四个标签：图标 + 名字，当前的那个上面压一条粗黑线、名字加粗。 */
+    /**
+     * 底部导航（第八轮）：上面一条 1 像素细线，四格图标 + 名字。
+     * 当前那格：图标下面的名字加粗，名字下面一道短黑线（16dp × 2dp）；其余常规。整条 64dp 高，手指好点。
+     */
     static final class Nav extends LinearLayout {
         interface Listener { void onTab(int i); }
         private final View[] marks;
         private final TextView[] names;
+        private final View[] cells;
         private int active = -1;
 
-        Nav(Context c, String[] labels, Icons.Kind[] kinds, final Listener l) {
+        Nav(final Context c, String[] labels, Icons.Kind[] kinds, final Listener l) {
             super(c);
             setOrientation(VERTICAL);
             setBackgroundColor(Color.WHITE);
-            addView(Ui.rule(c, stroke(c), Color.BLACK));
+            addView(Ui.rule(c, hairline(c), Color.BLACK));
             LinearLayout row = new LinearLayout(c);
             row.setOrientation(HORIZONTAL);
             marks = new View[labels.length];
             names = new TextView[labels.length];
+            cells = new View[labels.length];
             for (int i = 0; i < labels.length; i++) {
                 final int idx = i;
                 LinearLayout cell = new LinearLayout(c);
                 cell.setOrientation(VERTICAL);
                 cell.setGravity(Gravity.CENTER_HORIZONTAL);
+                cell.setPadding(0, dp(c, 9), 0, dp(c, 6));
+                cell.addView(new Icons.IconView(c, kinds[i]), lp(dp(c, 24), dp(c, 24)));
+                TextView t = Ui.text(c, labels[i], 13, false);
+                t.setGravity(Gravity.CENTER);
+                t.setPadding(0, dp(c, 3), 0, dp(c, 4));
+                names[i] = t;
+                cell.addView(t, match());
                 View m = new View(c);
                 marks[i] = m;
-                LinearLayout.LayoutParams mp = new LinearLayout.LayoutParams(dp(c, 64), dp(c, 7));
-                mp.bottomMargin = dp(c, 4);
-                cell.addView(m, mp);
-                cell.addView(new Icons.IconView(c, kinds[i]), lp(dp(c, 26), dp(c, 26)));
-                TextView t = Ui.text(c, labels[i], 14, false);
-                t.setPadding(0, dp(c, 2), 0, dp(c, 8));
-                t.setGravity(Gravity.CENTER);
-                names[i] = t;
-                cell.addView(t, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-                cell.setPadding(dp(c, 14), 0, dp(c, 14), 0);
+                cell.addView(m, lp(dp(c, 16), dp(c, 2)));
                 cell.setClickable(true);
                 cell.setOnClickListener(new OnClickListener() { @Override public void onClick(View v) { if (l != null) l.onTab(idx); } });
                 Blocks.fast(cell);
+                cells[i] = cell;
                 row.addView(cell, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
             }
             addView(row);
+        }
+
+        /** #361：底栏可以只放几项（隐藏的标签不占位置，其余平分）。 */
+        void setTabVisible(int i, boolean on) {
+            if (i >= 0 && i < cells.length) cells[i].setVisibility(on ? View.VISIBLE : View.GONE);
         }
 
         void setActive(int i) {
@@ -1324,5 +1841,20 @@ final class Blocks {
                 Fonts.apply(names[k], k == i);
             }
         }
+    }
+
+    /** 只在右边画一条竖线（左侧导航和内容之间）。 */
+    static final class RightRule extends android.graphics.drawable.Drawable {
+        private final Paint p = new Paint();
+        private final int w;
+        RightRule(int w) { this.w = w; p.setColor(Color.BLACK); }
+        @Override public void draw(Canvas c) {
+            android.graphics.Rect b = getBounds();
+            c.drawColor(Color.WHITE);
+            c.drawRect(b.right - w, b.top, b.right, b.bottom, p);
+        }
+        @Override public void setAlpha(int a) { }
+        @Override public void setColorFilter(android.graphics.ColorFilter f) { }
+        @Override public int getOpacity() { return android.graphics.PixelFormat.OPAQUE; }
     }
 }

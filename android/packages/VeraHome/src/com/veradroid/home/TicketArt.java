@@ -69,7 +69,7 @@ final class TicketArt {
     private static Typeface SANS_B_FALLBACK() { return Typeface.DEFAULT_BOLD; }
     private static final Typeface SANS_B = Typeface.DEFAULT_BOLD;
     private static final Typeface SANS = Typeface.DEFAULT;
-    private static final int INK = Color.BLACK, DARK = Color.rgb(60, 60, 60), MID = Color.rgb(120, 120, 120), LIGHT = Color.rgb(200, 200, 200);
+    private static final int INK = Color.BLACK, DARK = Color.BLACK, MID = Color.BLACK, LIGHT = Color.WHITE;   // 第三十一轮：读书票也只用纯黑白（以前三级灰，墨水屏上发脏）
 
     /** 把虚拟画布映射到 r（等比、居中）。之后所有坐标都按 1000 x 1340 写。 */
     private static void enter(Canvas cv, RectF r) {
@@ -81,12 +81,13 @@ final class TicketArt {
 
     private static void text(Canvas cv, String s, float x, float y, float size, Typeface tf, int color, Paint.Align a) {
         T.setTypeface(tf); T.setTextSize(size); T.setColor(color); T.setTextAlign(a); T.setFakeBoldText(tf == SONG_B);
-        cv.drawText(s == null ? "" : s, x, y, T);
+        cv.drawText(s == null ? "" : L.t(s), x, y, T);   // 界面语言（docs/i18n.md）：中文原样
         T.setTextAlign(Paint.Align.LEFT); T.setFakeBoldText(false);
     }
     private static float width(String s, float size, Typeface tf) { T.setTypeface(tf); T.setTextSize(size); return T.measureText(s); }
     /** 一行放不下就缩字号，再不行截断加省略号。 */
     private static void fit(Canvas cv, String s, float x, float y, float maxW, float size, float minSize, Typeface tf, int color) {
+        s = s == null ? "" : L.t(s);
         float sz = size;
         while (sz > minSize && width(s, sz, tf) > maxW) sz -= 2;
         String t = s;
@@ -96,7 +97,7 @@ final class TicketArt {
     /** 多行文字，最多 lines 行；返回画完以后的底边 y。 */
     private static float para(Canvas cv, String s, float x, float y, float w, float size, Typeface tf, int color, int lines) {
         T.setTypeface(tf); T.setTextSize(size); T.setColor(color); T.setFakeBoldText(tf == SONG_B);
-        StaticLayout l = new StaticLayout(s, T, (int) w, Layout.Alignment.ALIGN_NORMAL, 1.15f, 0, false);
+        StaticLayout l = new StaticLayout(s == null ? "" : L.t(s), T, (int) w, Layout.Alignment.ALIGN_NORMAL, 1.15f, 0, false);
         if (l.getLineCount() > lines) {
             String cut = s.substring(0, Math.max(1, l.getLineEnd(lines - 1) - 1)) + "…";
             l = new StaticLayout(cut, T, (int) w, Layout.Alignment.ALIGN_NORMAL, 1.15f, 0, false);
@@ -135,7 +136,7 @@ final class TicketArt {
         body.op(cut, Path.Op.DIFFERENCE);
         P.setPathEffect(null);
         P.setStyle(Paint.Style.FILL); P.setColor(Color.WHITE); cv.drawPath(body, P);
-        P.setStyle(Paint.Style.STROKE); P.setColor(INK); P.setStrokeWidth(3); cv.drawPath(body, P);
+        P.setStyle(Paint.Style.STROKE); P.setColor(INK); P.setStrokeWidth(2); cv.drawPath(body, P);   // 外框细一点（群反馈 12-11）
         for (float y : notchYs) { line(cv, 10, y, 44, y, 3, INK); line(cv, 956, y, 990, y, 3, INK); }
     }
 
@@ -189,7 +190,7 @@ final class TicketArt {
     private static void cover(Canvas cv, Bitmap bm, String title, RectF r) {
         if (bm != null) { cv.drawBitmap(bm, null, r, null); }
         else {
-            P.setStyle(Paint.Style.FILL); P.setColor(Color.rgb(228, 228, 228)); cv.drawRect(r, P);
+            P.setStyle(Paint.Style.FILL); P.setColor(Color.WHITE); cv.drawRect(r, P);
             P.setStyle(Paint.Style.STROKE); P.setStrokeWidth(2); P.setColor(MID); cv.drawRect(r.left + 14, r.top + 14, r.right - 14, r.bottom - 14, P);
             String first = title != null && title.length() > 0 ? title.substring(0, 1) : "书";
             text(cv, first, r.centerX(), r.centerY() + 40, 120, SONG_B, DARK, Paint.Align.CENTER);
@@ -199,8 +200,8 @@ final class TicketArt {
 
     private static void progress(Canvas cv, float x, float y, float w, float frac) {
         P.setPathEffect(null);
-        P.setStyle(Paint.Style.FILL); P.setColor(LIGHT); cv.drawRect(x, y, x + w, y + 16, P);
-        P.setColor(INK); cv.drawRect(x, y, x + w * Math.max(0.015f, Math.min(1f, frac)), y + 16, P);
+        P.setStyle(Paint.Style.STROKE); P.setStrokeWidth(2); P.setColor(INK); cv.drawRect(x + 1, y + 1, x + w - 1, y + 15, P);   // 槽：黑细框，不再浅灰底
+        P.setStyle(Paint.Style.FILL); cv.drawRect(x, y, x + w * Math.max(0.015f, Math.min(1f, frac)), y + 16, P);
     }
 
     /** 摘要格：{英文, 中文, 值}。 */
@@ -409,8 +410,8 @@ final class TicketArt {
         body.op(cut, Path.Op.DIFFERENCE);
         P.setPathEffect(null);
         P.setStyle(Paint.Style.FILL); P.setColor(Color.WHITE); cv.drawPath(body, P);
-        P.setStyle(Paint.Style.STROKE); P.setStrokeWidth(Math.max(2, u * 0.6f)); P.setColor(INK); cv.drawPath(body, P);
-        P.setStrokeWidth(Math.max(1.5f, u * 0.4f)); P.setColor(DARK); P.setPathEffect(new DashPathEffect(new float[] { u * 2, u * 1.6f }, 0));
+        P.setStyle(Paint.Style.STROKE); P.setStrokeWidth(Math.max(1.5f, u * 0.42f)); P.setColor(INK); cv.drawPath(body, P);
+        P.setStrokeWidth(Math.max(1f, u * 0.3f)); P.setColor(DARK); P.setPathEffect(new DashPathEffect(new float[] { u * 2, u * 1.6f }, 0));
         cv.drawLine(split, bite * 1.6f, split, h - bite * 1.6f, P); P.setPathEffect(null);
 
         float x = u * 8;
@@ -428,7 +429,7 @@ final class TicketArt {
         float cw = h * 0.42f, chh = cw * 1.4f;
         RectF cr = new RectF(split + (w - split - cw) / 2, u * 8, split + (w - split + cw) / 2, u * 8 + chh);
         if (coverBm != null) cv.drawBitmap(coverBm, null, cr, null);
-        else { P.setStyle(Paint.Style.FILL); P.setColor(Color.rgb(228, 228, 228)); cv.drawRect(cr, P);
+        else { P.setStyle(Paint.Style.FILL); P.setColor(Color.WHITE); cv.drawRect(cr, P);
                text(cv, t.title.length() > 0 ? t.title.substring(0, 1) : "书", cr.centerX(), cr.centerY() + cw * 0.18f, cw * 0.5f, SONG_B, DARK, Paint.Align.CENTER); }
         P.setStyle(Paint.Style.STROKE); P.setStrokeWidth(Math.max(1.5f, u * 0.5f)); P.setColor(INK); cv.drawRect(cr, P);
         String md = t.end.length() == 8 ? t.end.substring(4, 6) + "." + t.end.substring(6) : "";

@@ -1,0 +1,740 @@
+# 传书网页（assets/web.html）词条：中文原文<TAB>译文；{0} 为句式变量。
+VeraDroid 管理	VeraDroid admin
+传书与设备管理	Send books and manage your device
+输入 Kindle 屏幕上显示的 4 位 PIN	Enter the 4-digit PIN shown on the Kindle screen
+进入	Enter
+管理	Admin
+概览	Overview
+设备	Device
+状态	Status
+电池与网络	Battery and network
+内存与 CPU	Memory and CPU
+Kindle 和 Android 共用	Shared by Kindle and Android
+存储	Storage
+计算占用	Calculate usage
+常用操作	Quick actions
+管理文件	Manage files
+传书	Send books
+截屏	Screenshot
+清除残影	Clear ghosting
+SSH 诊断	SSH diagnostics
+按名称	By name
+按大小	By size
+按时间	By date
+按类型	By type
+上传	Upload
+打包下载	Download as zip
+移动到	Move to
+复制到	Copy to
+改名	Rename
+删除	Delete
+松开就上传到这个文件夹（文件夹也可以）	Drop to upload to this folder (folders work too)
+快捷键：Enter 打开 · Backspace 上一级 · F2 改名 · Delete 删除 · Ctrl/⌘+A 全选 · Ctrl/⌘+C / X / V 复制、剪切、粘贴 · Ctrl/⌘+F 筛选 · 右键更多操作。拖动文件到左边或列表里的文件夹上就是移动（按住 Ctrl/⌥ 是复制）。从电脑拖进来、或者 Ctrl/⌘+V 粘贴截图都能上传。	Shortcuts: Enter open · Backspace up one level · F2 rename · Delete delete · Ctrl/⌘+A select all · Ctrl/⌘+C / X / V copy, cut, paste · Ctrl/⌘+F filter · right-click for more. Drag files onto a folder on the left or in the list to move them (hold Ctrl/⌥ to copy). Drag files in from your computer, or paste a screenshot with Ctrl/⌘+V, to upload.
+把书传到 Kindle	Send books to Kindle
+存到哪里	Save to
+APK 安装包不受影响：上传后自动安装	APK files are not affected: they are installed automatically after upload
+Android 的 Books	Android Books folder
+Kindle 书库	Kindle library
+把书（epub、pdf、mobi、azw3、txt…）或 APK 拖到这里	Drag books (epub, pdf, mobi, azw3, txt…) or APKs here
+选择文件	Choose files
+从链接下载	Download from link
+粘贴 http(s) 直链，Kindle 自己去下载。	Paste a direct http(s) link and the Kindle will download it.
+开始下载	Start download
+Kindle 上的任务	Tasks on Kindle
+还没有任务	No tasks yet
+预编译	Precompile
+全部优化	Optimize all
+应用	Apps
+按占用	By size
+最近更新	Recently updated
+运行中优先	Running first
+系统应用	System apps
+安装 APK	Install APK
+停止	Stop
+卸载	Uninstall
+松开安装 APK	Drop to install APK
+Android 进程	Android processes
+自动刷新	Auto refresh
+Kindle 这边	Kindle side
+只读	Read-only
+“已暂停”是正常的：Android 在前台时 Kindle 界面的窗口管理器被暂停，回到 Kindle 时恢复。	"Paused" is normal: while Android is in the foreground, the Kindle UI's window manager is paused. It resumes when you go back to Kindle.
+日志	Logs
+VeraDroid 运行日志	VeraDroid log
+自动更新日志	Auto update log
+SSH 日志	SSH log
+系统盘检查日志	System disk check log
+全部	All
+只看警告和错误	Warnings and errors only
+只看错误	Errors only
+跟随	Follow
+选择日志后会显示在这里	Choose a log to show it here
+打开 SSH	Turn on SSH
+关闭 SSH	Turn off SSH
+SSH 登录进去就是 Kindle 的 root。	Logging in over SSH gives you root on the Kindle. 
+只认你自己的公钥	Only your own public keys are accepted
+，没有密码登录；用完请关（开着时 Kindle 不进屏保）；重启 Kindle 后自动关闭。需要先把 SSH 诊断包（VeraDroid-SSH 文件夹）拷进 Kindle 的 documents。	; there is no password login. Turn it off when you're done (the Kindle won't go to the screensaver while it's on); it turns off automatically when the Kindle restarts. First copy the SSH diagnostic package (the VeraDroid-SSH folder) into the Kindle's documents folder.
+允许登录的公钥	Public keys allowed to log in
+添加你自己的公钥：电脑上	Add your own public key: the entire line of
+那一整行。	on your computer.
+不要	Do not
+贴私钥。改了公钥要关掉 SSH 再打开才生效。	 paste a private key. After changing keys, turn SSH off and on again for them to take effect.
+从 .pub 文件读取	Read from .pub file
+添加公钥	Add public key
+无线调试（adb）	Wireless debugging (adb)
+15 分钟	15 minutes
+30 分钟	30 minutes
+1 小时	1 hour
+2 小时	2 hours
+打开无线调试	Turn on wireless debugging
+关闭	Close
+打开后，	When it's on, 
+添加过公钥的电脑	computers whose public key you've added
+可以用	 can use
+连进 Android：传文件（	to connect to Android: transfer files (
+）、装应用（	), install apps (
+）、看日志。它能完全控制 Android（包括	), and read logs. It has full control over Android (including
+），所以默认关、只在同一个 Wi-Fi 里能连、到时间自动关；用完请关。没有公钥的电脑连上也只会显示 unauthorized。	), so it's off by default, only reachable on the same Wi-Fi, and turns off automatically when time runs out; turn it off when you're done. Computers without an added public key only see "unauthorized".
+允许连接的电脑（adb 公钥）	Computers allowed to connect (adb public keys)
+电脑上先跑一次	On your computer, first run
+（会自动生成密钥），再把	once (it creates the key automatically), then paste the contents of
+）的内容贴到这里。	) here.
+贴没有 .pub 的 adbkey，那是私钥。	 paste adbkey without .pub: that's the private key.
+从 adbkey.pub 读取	Read from adbkey.pub
+诊断日志	Diagnostic log
+把 VeraDroid 的日志和系统状态打包上传到 VeraDroid 服务器，反馈问题时告诉我们编号。不含书和账号密码。	Packs VeraDroid's logs and system status and uploads them to the VeraDroid server. Tell us the ID when you report a problem. Books and account passwords are not included.
+上传诊断日志	Upload diagnostic log
+查看日志	View logs
+屏幕	Screen
+每 10 秒刷新	Refresh every 10 s
+截取当前屏幕	Capture screen
+点“截取当前屏幕”看看 Kindle 上现在显示的是什么	Click "Capture screen" to see what the Kindle is showing now
+翻页遥控	Page turn remote
+翻完截屏	Screenshot after turning
+手机当翻页器：点下面的按钮，等于按了一下 Kindle 的翻页键。电脑上也可以按键盘的 ← → 或空格。在“应用优化”里给不认翻页键的应用打开“翻页键改成点屏幕”，这里也会跟着生效。	Use your phone as a page turner: the buttons below work like pressing the Kindle's page keys. On a computer you can also press ← → or Space. If you turn on "Page keys tap the screen" for an app in "App tuning", it applies here too.
+‹ 上一页	‹ Previous
+下一页 ›	Next ›
+显示	Display
+和下拉面板同步，立即生效	Synced with the pull-down panel, takes effect immediately
+更新	Updates
+检查更新	Check for updates
+这里只查看服务器上的版本，不会下载安装。	This only checks the version on the server; nothing is downloaded or installed.
+前光	Frontlight
+发送文字到 Kindle	Send text to Kindle
+放进 Android 的剪贴板，在应用里长按输入框“粘贴”。	Puts it on the Android clipboard. In an app, long-press a text field and choose "Paste".
+发送	Send
+电源	Power
+重启 Android	Restart Android
+返回 Kindle	Back to Kindle
+两个操作都会让这个网页断开，要在 Kindle 上重新打开传输。	Both actions disconnect this page; you'll need to reopen the transfer on the Kindle.
+壁纸	Wallpaper
+添加到图库	Add to gallery
+图库是 Android 存储里的	The gallery is the folder
+，在 Kindle 上选壁纸、换图标时最先列出这里的图片。点一张图可以设成壁纸、用作应用图标或删除。可以直接把图片拖进来。	 in Android storage. When you pick a wallpaper or change icons on the Kindle, images here are listed first. Click an image to set it as wallpaper, use it as an app icon, or delete it. You can drag images straight in.
+应用图标	App icons
+点一个应用：用图库里的图、上传 PNG，或恢复默认	Click an app to use a gallery image, upload a PNG, or restore the default
+状态栏	Status bar
+显示时间	Show time
+显示电量	Show battery
+时间格式	Time format
+左侧文字	Left text
+保存状态栏	Save status bar
+主题包	Theme pack
+一个 .zip，里面可以有 wallpaper.jpg、icons/包名.png、statusbar.json，一次换好。	A .zip that can contain wallpaper.jpg, icons/<package name>.png and statusbar.json, applied in one go.
+选择 .zip	Choose .zip
+全部恢复默认	Restore all defaults
+清除已完成	Clear completed
+导航	Navigation
+切换浅色 / 深色	Switch light / dark
+文件	Files
+文件夹	Folder
+上一级 (Backspace)	Up one level (Backspace)
+点空白处可以直接输入路径	Click an empty area to type a path
+筛选 (Ctrl+F)	Filter (Ctrl+F)
+筛选	Filter
+排序	Sort
+列表 / 缩略图	List / thumbnails
+刷新	Refresh
+更多	More
+取消选择 (Esc)	Clear selection (Esc)
+文件列表	File list
+搜索名称或包名	Search name or package
+运行	Running
+搜索	Search
+SSH 与诊断	SSH and diagnostics
+再输一次 PIN	Enter PIN again
+系统	System
+网址、验证码、一段话…	A URL, a code, some text…
+壁纸与图标	Wallpaper and icons
+比如：我的 Kindle	e.g. My Kindle
+蓝牙	Bluetooth
+存储空间	Storage
+收起	Collapse
+{0} · VeraDroid	{0} · VeraDroid
+{0} 天 {1} 小时	{0} d {1} h
+{0} 小时 {1} 分	{0} h {1} min
+{0} 分钟	{0} min
+刚刚	Just now
+{0} 分钟前	{0} min ago
+{0} 小时前	{0} h ago
+{0} 天前	{0} days ago
+重试	Retry
+取消	Cancel
+确定	OK
+好	OK
+失败	Failed
+失败：{0}	Failed: {0}
+完成	Done
+Kindle 已锁屏	The Kindle is locked
+登录已过期（Kindle 上的传输重新打开过，或者 PIN 换了）。请输入 Kindle 屏幕上现在的 PIN。	Your login has expired (the transfer was reopened on the Kindle, or the PIN changed). Enter the PIN now shown on the Kindle screen.
+PIN 不对	Wrong PIN
+连不上 Kindle：传输是不是关了？	Can't reach the Kindle. Is the transfer turned off?
+深色（手动）	Dark (manual)
+浅色（手动）	Light (manual)
+跟随系统	Follow system
+{0} · 桌面 {1}	{0} · Home {1}
+{0} ↑	{0} ↑
+{0} ↓	{0} ↓
+刚刚更新	Just updated
+宿主正忙，先显示 {0} 秒前的信息，稍后自动刷新	The host is busy. Showing info from {0} s ago; it will refresh automatically.
+宿主正忙（可能刚开机），稍后自动刷新…	The host is busy (it may have just started); refreshing automatically soon…
+机型	Model
+Kindle 固件	Kindle firmware
+桌面应用	Home app
+内核	Kernel
+Android 已冻结	Android frozen
+Android 运行中	Android running
+Android 运行中 {0}	Android running {0}
+Kindle 界面已暂停	Kindle UI paused
+Kindle 界面运行中	Kindle UI running
+SSH 开着	SSH on
+SSH 关闭	SSH off
+自动更新关	Auto update off
+自动更新开	Auto update on
+chroot 模式	chroot mode
+Kindle 已开机	Kindle uptime
+Android 已运行	Android uptime
+电量	Battery
+{0}%（充电中）	{0}% (charging)
+开启	On
+开启 · {0}	On · {0}
+IP 地址	IP address
+自动休眠	Auto sleep
+已用 {0}	{0} used
+共 {0} · 可用 {1}	Total {0} · {1} available
+交换区 {0} / {1}	Swap {0} / {1}
+CPU（{0} 核）	CPU ({0} cores)
+{0} · 负载 {1}	{0} · load {1}
+· 负载 {0}	· load {0}
+Kindle 用户存储 · 已用 {0}	Kindle user storage · {0} used
+共 {0} · 剩 {1}	Total {0} · {1} free
+书、VeraDroid 程序和数据都在这里	Books, VeraDroid program files and data are all here
+Android 系统盘镜像	Android system disk image
+Kindle 系统分区（只读）	Kindle system partition (read-only)
+刷新失败	Refresh failed
+Android 系统	Android system
+已装应用	Installed apps
+应用数据	App data
+Android 共享存储	Android shared storage
+VeraDroid 程序	VeraDroid program
+占用明细 · {0}计算	Usage breakdown · calculated {0}
+正在计算…	Calculating…
+重新计算	Recalculate
+已整屏刷新	Full refresh done
+登录过期	Login expired
+会话过期，请重新登录	Session expired. Please log in again.
+网络中断（空间不够或传输被关时也会这样）	Network interrupted (this also happens when space runs out or the transfer is turned off)
+已取消	Canceled
+正在上传 {0} / {1}	Uploading {0} / {1}
+上传完成 {0}	Upload complete: {0}
+上传完成 {0}，失败 {1}	Upload complete: {0}, {1} failed
+{0} · 还要 {1}	{0} · {1} left
+排队中 · {0}	Queued · {0}
+还有文件在上传	Files are still uploading
+请输入 http(s) 开头的链接	Enter a link starting with http(s)
+已开始下载	Download started
+安装	Install
+下载	Download
+接收	Receive
+Android 存储	Android storage
+打不开	Can't open
+加载失败	Failed to load
+加载失败：{0}	Failed to load: {0}
+没有名字里含“{0}”的文件	No files with "{0}" in the name
+这个文件夹是空的	This folder is empty
+把文件或文件夹拖到这里上传，或者 Ctrl/⌘+V 粘贴	Drag files or folders here to upload, or paste with Ctrl/⌘+V
+{0} · 只读	{0} · Read-only
+全选	Select all
+名称	Name
+大小	Size
+修改时间	Modified
+选择	Select
+链接	Link
+{0} 个文件夹，{1} 个文件	{0} folders, {1} files
+文件共 {0}	Files total {0}
+这块存储还剩 {0}	{0} free on this storage
+剪贴板：{0} 项（剪切）	Clipboard: {0} items (cut)
+剪贴板：{0} 项（复制）	Clipboard: {0} items (copy)
+已选 {0} 项	{0} selected
+路径	Path
+上传文件	Upload files
+上传文件夹	Upload folder
+已复制 {0} 项，到目标文件夹按 Ctrl/⌘+V	Copied {0} items. Go to the destination folder and press Ctrl/⌘+V
+已剪切 {0} 项，到目标文件夹按 Ctrl/⌘+V	Cut {0} items. Go to the destination folder and press Ctrl/⌘+V
+没有可上传的文件	Nothing to upload
+空间不够：要 {0}，只剩 {1}	Not enough space: needs {0}, only {1} left
+建不了文件夹	Couldn't create folder
+{0} 个脚本或隐藏文件没有上传（网页不收这类文件）	{0} scripts or hidden files were not uploaded (this page doesn't accept them)
+打开	Open
+预览	Preview
+编辑	Edit
+打包下载（zip）	Download as zip
+复制	Copy
+剪切	Cut
+已复制，到目标文件夹按 {0}V 或右键“粘贴”	Copied. In the destination folder, press {0}V or right-click > Paste
+已剪切，到目标文件夹按 {0}V 或右键“粘贴”	Cut. In the destination folder, press {0}V or right-click > Paste
+移动到…	Move to…
+复制到…	Copy to…
+计算大小	Calculate size
+新建文件夹	New folder
+新建文本文件	New text file
+粘贴 {0} 项	Paste {0} items
+把这个文件夹打包下载	Download this folder as zip
+查占用（每个文件夹的大小）	Show usage (size of each folder)
+这是一个链接，网页里不跟着链接走	This is a link; the web page doesn't follow links
+正在打包，浏览器马上开始下载…	Packing; your browser will start downloading shortly…
+删除 {0} 项？	Delete {0} items?
+{0} 等	{0}, and more
+文件夹会连同里面的东西一起删除。	Folders are deleted along with everything inside them.
+删除后不能恢复。	Deleted items cannot be recovered.
+已删除 {0} 项	Deleted {0} items
+删除失败	Delete failed
+删除失败：{0}	Delete failed: {0}
+名字不能以点开头，不能含 / \ : * ? " < > |	Names can't start with a dot or contain / \ : * ? " < > |
+新建	Create
+新名字	New name
+改名失败	Rename failed
+已改名	Renamed
+正在复制 {0} 项…	Copying {0} items…
+正在移动 {0} 项…	Moving {0} items…
+已复制 {0} 项到 {1}	Copied {0} items to {1}
+已移动 {0} 项到 {1}	Moved {0} items to {1}
+已复制 {0} 项到 {1} / {2}	Copied {0} items to {1} / {2}
+已移动 {0} 项到 {1} / {2}	Moved {0} items to {1} / {2}
+正在计算每个文件夹的大小…	Calculating the size of each folder…
+这个文件夹共 {0}	This folder totals {0}
+这个文件夹共 {0}（太大，只算了一部分）	This folder totals {0} (too large, only partly counted)
+移动到这里	Move here
+复制到这里	Copy here
+这里没有子文件夹	No subfolders here
+没有预览	No preview
+封面 · {0}	Cover · {0}
+第一页 · {0}	First page · {0}
+这种文件不能在网页里预览	This file type can't be previewed on the web page
+可以用 {0} 结尾	Can end with {0}
+新建文本.txt	New text.txt
+只能新建 {0} 文件	Only {0} files can be created
+正在打开…	Opening…
+查看 {0}	View {0}
+编辑 {0}	Edit {0}
+只读：{0}	Read-only: {0}
+新文件	New file
+已保存	Saved
+保存 ({0}S)	Save ({0}S)
+有没保存的修改，确定关闭？	You have unsaved changes. Close anyway?
+{0} 行 · {1}	{0} lines · {1}
+{0} 行 · {1} · 超过 512 KB，保存不了	{0} lines · {1} · Over 512 KB, can't be saved
+有修改	Modified
+正在保存	Saving
+已保存 {0}	Saved {0}
+冲突	Conflict
+文件已被别处修改	File changed elsewhere
+这个文件在你打开之后被改过了。用你现在的内容覆盖它吗？	This file was changed after you opened it. Overwrite it with your current content?
+覆盖	Overwrite
+没保存	Not saved
+保存失败	Save failed
+{0} 个文件不是 .apk，没有上传	{0} files are not .apk and were not uploaded
+这里只收 APK	Only APK files are accepted here
+{0} 个	{0}
+运行中	Running
+正在优化	Optimizing
+已停用	Disabled
+自定义图标	Custom icon
+{0} · {1} · {2}更新	{0} · {1} · updated {2}
+共 {0}（安装包 {1} · 数据 {2} · 缓存 {3}）	Total {0} (app {1} · data {2} · cache {3})
+没有找到“{0}”	No results for "{0}"
+还没有安装应用。把 APK 拖到这里就会安装。	No apps installed yet. Drag an APK here to install it.
+已选 {0} 个应用	{0} apps selected
+已在 Kindle 上打开	Opened on the Kindle
+在 Kindle 上打开	Open on Kindle
+强行停止	Force stop
+优化（预编译）	Optimize (precompile)
+已排队优化：编好后打开会快很多	Queued for optimization: it will open much faster once compiled
+清除缓存	Clear cache
+缓存已清除	Cache cleared
+显示设置（在 Kindle 上）	Display settings (on Kindle)
+已在 Kindle 上打开这个应用的显示设置	Opened this app's display settings on the Kindle
+换图标…	Change icon…
+已停止 {0} 个	Stopped {0}
+卸载 {0} 个应用？	Uninstall {0} apps?
+它们的数据也会一起删除。	Their data will be deleted too.
+已交给 Kindle 卸载	Sent to the Kindle for uninstalling
+所有还没优化的应用都排上了	All apps not yet optimized have been queued
+电量低	Low battery
+内存不够	Not enough memory
+Android 冻结中	Android frozen
+已关闭	Off
+等待中	Waiting
+空闲	Idle
+· 上一个：{0} 完成	· Last: {0} done
+· 上一个：{0} 失败	· Last: {0} failed
+· 上一个：{0} 完成，{1} 秒	· Last: {0} done, {1} s
+· 上一个：{0} 失败，{1} 秒	· Last: {0} failed, {1} s
+装好的应用会在后台自动编译成更快的版本（只在充电或电量充足、内存够的时候做）。	Installed apps are compiled into faster versions in the background (only while charging or with enough battery and memory).
+睡眠	Sleeping
+等待磁盘	Waiting for disk
+已暂停	Paused
+已退出	Exited
+内存已用 {0} / {1} · CPU 为最近 0.6 秒	Memory used {0} / {1} · CPU over the last 0.6 s
+进程	Process
+内存	Memory
+内存 (RSS)	Memory (RSS)
+宿主没有回应	The host isn't responding
+显示桥（把 Android 画面送到墨水屏）	Display bridge (sends the Android screen to the E-ink screen)
+触摸 / 手势	Touch / gestures
+Android 的网络	Android networking
+关机保护	Shutdown protection
+命令监听（脚本）	Command listener (script)
+看门狗（脚本）	Watchdog (script)
+休眠监视（脚本）	Sleep monitor (script)
+自动更新（脚本）	Auto update (script)
+开机进度（脚本）	Boot progress (script)
+关机钩子	Shutdown hook
+Kindle 窗口管理器	Kindle window manager
+Kindle 界面（Java）	Kindle UI (Java)
+SSH 服务	SSH server
+强行停止？	Force stop?
+停止 {0}，没保存的内容会丢失。	Stop {0}? Unsaved content will be lost.
+已停止	Stopped
+（没有符合条件的行）	(No matching lines)
+{0} 行 ·	{0} lines ·
+{0} 个错误	{0} errors
+{0} 个警告	{0} warnings
+· 匹配 {0} 行	· {0} matching lines
+· 匹配 {0} 行 ·	· {0} matching lines ·
+跟随中	Following
+地址	Address
+连接命令	Connect command
+（没有 Wi-Fi 地址）	(No Wi-Fi address)
+主机密钥	Host key
+（第一次打开时在 Kindle 上生成）	(Generated on the Kindle the first time it's turned on)
+诊断包	Diagnostic package
+已在 Kindle 上	On the Kindle
+没找到 documents/VeraDroid-SSH	documents/VeraDroid-SSH not found
+最近一条记录	Latest entry
+（没有注释）	(No comment)
+还没有公钥：没有公钥时 SSH 不会启动	No public keys yet: SSH won't start without one
+已复制	Copied
+复制下面的内容	Copy the text below
+正在打开（第一次要生成主机密钥，可能一分钟）	Turning on (the first time generates a host key and may take a minute)
+正在关闭	Turning off
+SSH 已打开	SSH is on
+SSH 已关闭	SSH is off
+这不像公钥文件（太大了）	This doesn't look like a public key file (too large)
+先贴上公钥	Paste a public key first
+这是私钥！私钥绝不要传给任何设备。请用 .pub 文件里的公钥。	This is a private key. Never send a private key to any device. Use the public key from the .pub file.
+一次只能添加一把公钥（一行）	You can add only one public key (one line) at a time
+为了安全，添加公钥前要再输一次 Kindle 上的 PIN	For security, enter the PIN shown on the Kindle again before adding a public key
+这把公钥已经在里面了	This public key is already added
+公钥已添加	Public key added
+公钥已添加：关掉 SSH 再打开后生效	Public key added: turn SSH off and on again for it to take effect
+删除这把公钥？	Delete this public key?
+它的主人以后就不能登录了（开着的 SSH 要关掉再开才生效）。	Its owner will no longer be able to log in (if SSH is on, turn it off and on again for this to take effect).
+不支持	Not supported
+开着	On
+开着（还有 {0} 分钟）	On ({0} min left)
+传文件示例	File transfer example
+adb -s {0} push 书.epub /sdcard/Books/	adb -s {0} push book.epub /sdcard/Books/
+这台 Kindle 的内核没有 IPv6，Android 7.1 的 adb 在它上面开不了无线调试。请用这个网页的“文件”或 USB 管理文件。	This Kindle's kernel has no IPv6, so Android 7.1's adb can't run wireless debugging on it. Use "Files" on this page or USB to manage files.
+还没有公钥：没有公钥时无线调试不会打开	No public keys yet: wireless debugging won't turn on without one
+为了安全，打开无线调试前要再输一次 Kindle 上的 PIN	For security, enter the PIN shown on the Kindle again before turning on wireless debugging
+正在打开	Turning on
+无线调试已打开	Wireless debugging is on
+没打开	Didn't turn on
+无线调试已关闭	Wireless debugging is off
+这不像 adbkey.pub（太大了）	This doesn't look like adbkey.pub (too large)
+这是私钥 adbkey！请用同一个文件夹里的 adbkey.pub。	This is the private key adbkey. Use adbkey.pub from the same folder.
+这台电脑以后就连不上无线调试了。	This computer will no longer be able to connect over wireless debugging.
+上传诊断日志？	Upload diagnostic log?
+把 VeraDroid 的日志和系统状态上传到 VeraDroid 服务器（不含你的书和账号密码）。	Uploads VeraDroid's logs and system status to the VeraDroid server (your books and account passwords are not included).
+正在收集并上传，要一两分钟…	Collecting and uploading; this takes a minute or two…
+超时了，稍后再看看	Timed out. Check again later.
+已上传	Uploaded
+编号	ID
+上传失败	Upload failed
+刷新方式	Refresh mode
+画面变化时的刷新波形	Refresh waveform used when the screen changes
+均衡	Balanced
+灰度最准	Most accurate grayscale
+最快	Fastest
+对比度	Contrast
+数字越大越黑	Higher is darker
+整屏刷新	Full refresh
+每翻几页闪一下清残影	Flash every few pages to clear ghosting
+关闭（不自动全刷）	Off (no automatic full refresh)
+每页	Every page
+{0} 页	{0} pages
+翻页动画	Page turn animation
+关	Off
+开	On
+反色	Invert colors
+黑底白字	White text on black
+亮度	Brightness
+色温	Warmth
+自动更新 VeraDroid	Auto update VeraDroid
+整包；每 6 小时看一次，只在回到 Kindle 时安装	Full system package; checks every 6 hours and installs only when you go back to Kindle
+整包；每 6 小时看一次，只在回到 Kindle 时安装 · 当前 {0}	Full system package; checks every 6 hours and installs only when you go back to Kindle · Current {0}
+自动更新桌面应用	Auto update the Home app
+当前 {0}	Current {0}
+已生效	Applied
+Kindle 那边没有确认，请稍后再看看	The Kindle didn't confirm. Check again later.
+已调整	Adjusted
+已打开自动更新	Auto update turned on
+已关闭自动更新	Auto update turned off
+截屏中	Capturing
+截屏失败	Screenshot failed
+Kindle 屏幕截图	Kindle screenshot
+重新截屏	Capture again
+已发送到 Kindle 的剪贴板	Sent to the Kindle's clipboard
+正在查询…	Checking…
+VeraDroid：当前 {0}，服务器上 {1}	VeraDroid: current {0}, on server {1}
+VeraDroid：{0}	VeraDroid: {0}
+有新版本	Update available
+有新版本 {0}	Update available: {0}
+已是最新	Up to date
+桌面：{0}	Home: {0}
+桌面应用：当前 {0}	Home app: current {0}
+重启 Android？	Restart Android?
+返回 Kindle？	Go back to Kindle?
+重启	Restart
+正在重启 Android，大约半分钟…	Restarting Android, about 30 seconds…
+正在返回 Kindle…	Going back to Kindle…
+大约半分钟后重新开机。这个网页会断开，传输要在 Kindle 上重新打开。	It will be back in about 30 seconds. This page will disconnect; reopen the transfer on the Kindle.
+Android 会被冻结，这个网页也会断开，直到再次打开 VeraDroid。	Android will be frozen and this page will disconnect until you open VeraDroid again.
+没有壁纸	No wallpaper
+当前壁纸	Current wallpaper
+去掉壁纸	Remove wallpaper
+图库还是空的：点“添加到图库”或者把图片拖到这里	The gallery is empty: click "Add to gallery" or drag images here
+自定义	Custom
+没有可以换图标的应用	No apps whose icon can be changed
+去掉壁纸？	Remove wallpaper?
+主页恢复成白色背景（图库里的图不会删）。	The home screen goes back to a white background (images in the gallery are not deleted).
+去掉	Remove
+已去掉壁纸	Wallpaper removed
+设成壁纸	Set as wallpaper
+正在设置壁纸…	Setting wallpaper…
+壁纸已设置，回到主页就能看到	Wallpaper set; you'll see it on the home screen
+用作应用图标…	Use as app icon…
+图标已替换	Icon replaced
+下载原图	Download original
+从图库删除	Delete from gallery
+删除这张图？	Delete this image?
+已删除	Deleted
+换图标：{0}	Change icon: {0}
+从图库里选一张（会裁成正方形），或者上传一张方形 PNG。	Pick an image from the gallery (it will be cropped to a square), or upload a square PNG.
+当前图标来自	The current icon comes from the
+文件夹，如需恢复默认请在“文件”里删除对应 PNG。	folder. To restore the default, delete the matching PNG in "Files".
+图库是空的	The gallery is empty
+上传 PNG	Upload PNG
+此图标位于 VeraDroid/icons/ 文件夹，请在文件管理中删除	This icon is in the VeraDroid/icons/ folder; delete it in Files
+恢复默认	Restore default
+已恢复默认图标	Default icon restored
+用作哪个应用的图标？	Use as the icon for which app?
+图库只收 jpg / png / webp	The gallery only accepts jpg / png / webp
+全部恢复默认？	Restore all defaults?
+壁纸、自定义图标和状态栏都恢复成默认（图库里的图不会删）。	Wallpaper, custom icons and the status bar all go back to defaults (images in the gallery are not deleted).
+恢复	Restore
+已恢复默认	Defaults restored
+恢复失败	Restore failed
+状态栏设置	Status bar settings
+状态栏已保存	Status bar saved
+图标：{0}	Icon: {0}
+音量键	Volume keys
+翻页键	Page keys
+方向键	Arrow keys
+原样	As is
+扫描	Scan
+配对	Pair
+连接	Connect
+断开	Disconnect
+取消配对	Unpair
+打开蓝牙	Turn on Bluetooth
+关闭蓝牙	Turn off Bluetooth
+开关蓝牙	Toggle Bluetooth
+蓝牙操作	Bluetooth action
+{0}没有回应。宿主程序可能太旧，或 Kindle 的蓝牙服务没响应。	{0}: no response. The host program may be too old, or the Kindle's Bluetooth service isn't responding.
+宿主正在做另一项蓝牙操作，请稍等再试。	The host is busy with another Bluetooth action. Wait a moment and try again.
+蓝牙没有打开：先打开蓝牙。	Bluetooth is off: turn on Bluetooth first.
+这台 Kindle 没有蓝牙。	This Kindle has no Bluetooth.
+Kindle 的蓝牙服务没有响应，请稍后再试；一直不行就回 Kindle 的设置里关开一次蓝牙。	The Kindle's Bluetooth service isn't responding. Try again later; if it keeps failing, turn Bluetooth off and on in the Kindle's settings.
+设备地址不对。	Invalid device address.
+扫描完成：找到 {0} 个设备。没看到翻页器就让它重新进入配对模式再扫一次。	Scan complete: found {0} devices. If your page turner isn't listed, put it back into pairing mode and scan again.
+扫描失败。	Scan failed.
+已配对并连接：{0}。打开阅读应用按翻页器试试。	Paired and connected: {0}. Open a reading app and try the page turner.
+已配对：{0}。按一下翻页器的键让它连上。	Paired: {0}. Press a key on the page turner to connect it.
+配对失败：{0} 拒绝了配对。让它重新进入配对模式再试一次。	Pairing failed: {0} refused to pair. Put it back into pairing mode and try again.
+配对超时：确认 {0} 在配对模式（指示灯快闪），再试一次。	Pairing timed out: make sure {0} is in pairing mode (light blinking fast) and try again.
+已连接：{0}	Connected: {0}
+还没配对，先配对。	Not paired yet. Pair it first.
+没连上 {0}：按一下翻页器的键唤醒它，再试一次。	Couldn't connect to {0}: press a key on the page turner to wake it, then try again.
+已断开：{0}	Disconnected: {0}
+断开超时。	Disconnect timed out.
+已取消配对：{0}	Unpaired: {0}
+取消配对超时，请再试一次。	Unpairing timed out. Please try again.
+蓝牙已打开。	Bluetooth is on.
+蓝牙已关闭。	Bluetooth is off.
+蓝牙开关没有响应，请回 Kindle 的设置里试试。	The Bluetooth switch isn't responding. Try it in the Kindle's settings.
+请等当前操作做完（{0}）	Wait for the current action to finish ({0})
+已连接	Connected
+未连接	Not connected
+宿主程序太旧，不支持在这里配对。请先更新 VeraDroid；或回到 Kindle，在“设置 → 蓝牙设备”里配对。	The host program is too old to pair from here. Update VeraDroid first, or go back to Kindle and pair in "Settings → Bluetooth Devices".
+已打开	On
+打开 / 关闭蓝牙	Turn Bluetooth on / off
+蓝牙芯片和协议栈由 Kindle 管，这里和 Kindle 设置里的蓝牙开关是同一个。支持翻页器和蓝牙键盘。	The Bluetooth chip and stack are managed by the Kindle; this switch is the same as the one in the Kindle's settings. Page turners and Bluetooth keyboards are supported.
+扫描中…	Scanning…
+{0}中…	{0}…
+配对 {0}中…	Pairing {0}…
+连接 {0}中…	Connecting to {0}…
+断开 {0}中…	Disconnecting {0}…
+取消配对 {0}中…	Unpairing {0}…
+（已等 {0} 秒，最多 {1} 秒）	({0} s elapsed, up to {1} s)
+有的翻页器要先按一下键。	Some page turners need a key press first.
+没反应就按一下翻页器的键。	If nothing happens, press a key on the page turner.
+蓝牙没有打开：先用右上角的开关打开蓝牙。	Bluetooth is off: turn it on with the switch at the top right first.
+已配对	Paired
+还没有配对过的设备。	No paired devices yet.
+附近的设备	Nearby devices
+正在找…	Searching…
+让翻页器进入配对模式（多数是长按开关键或配对键几秒，指示灯快闪），再点“扫描”。	Put the page turner into pairing mode (usually by holding the power or pairing key for a few seconds until the light blinks fast), then click "Scan".
+立即生效，不用重启	Takes effect immediately, no restart needed
+“下一页 / 上一页”发给应用的是	"Next / previous page" is sent to apps as
+微信读书等阅读应用：在阅读设置里打开“音量键翻页”。应用不认音量键时改成“翻页键”或“方向键”。	For reading apps such as WeChat Read, turn on "Turn pages with volume keys" in the reading settings. If an app ignores volume keys, switch to "Page keys" or "Arrow keys".
+方向	Direction
+翻页器的两个键翻反了就选“反过来”	If the page turner's two keys are swapped, choose "Reversed"
+正常	Normal
+反过来	Reversed
+按键转发	Key forwarding
+运行中，正在接收 {0}	Running, receiving from {0}
+运行中，等翻页器连上（按一下它的键）	Running, waiting for the page turner to connect (press one of its keys)
+未启动（配对或连上翻页器后自动启动）	Not started (starts automatically after a page turner is paired or connected)
+取消配对？	Unpair?
+取消和“{0}”的配对？以后要用得重新配对（翻页器要再进入配对模式）。	Unpair "{0}"? To use it again you'll need to pair it again (the page turner must go back into pairing mode).
+打开蓝牙中…	Turning on Bluetooth…
+关闭蓝牙中…	Turning off Bluetooth…
+开关蓝牙中…	Switching Bluetooth…
+蓝牙操作中…	Bluetooth action in progress…
+配对中…	Pairing…
+连接中…	Connecting…
+断开中…	Disconnecting…
+取消配对中…	Unpairing…
+比已用空间加安全余量还小	Smaller than the used space plus a safety margin
+Kindle 剩余空间不够（要给 Kindle 留 256 MB）	Not enough free space on the Kindle (256 MB must be left for the Kindle)
+Kindle 存储是 FAT 格式，单个文件最大 4 GB	Kindle storage is FAT, so a single file can be at most 4 GB
+超过上限	Exceeds the limit
+和现在一样大（差不到 16 MB）	Same as the current size (less than 16 MB difference)
+上一次调整还没结束	The previous resize hasn't finished yet
+电量太低，请先充电	Battery too low. Please charge first.
+这台机器与 Kindle 共用空间，无需调整	This device shares space with the Kindle; no resize needed
+缺少调整工具	The resize tool is missing
+Kindle 存储写不进去（空间不够？）	Can't write to Kindle storage (out of space?)
+文件系统检查没通过	File system check failed
+上次被中断，已恢复原样	The last attempt was interrupted and has been rolled back
+大小不对	Invalid size
+离线调整完成：{0}	Offline resize complete: {0}
+调整没有完成：{0}	Resize didn't complete: {0}
+读取不到存储信息	Couldn't read storage info
+扩大	Expand
+缩小	Shrink
+调整	Resize
+{0} 扩大到 {1}，成功。	{0} Expanded to {1} successfully.
+{0} 缩小到 {1}，成功。	{0} Shrank to {1} successfully.
+{0} 调整到 {1}，成功。	{0} Resized to {1} successfully.
+{0} 扩大被中断，已恢复原样（{1}），数据没有变化。	{0} Expanding was interrupted and rolled back ({1}); no data was changed.
+{0} 缩小被中断，已恢复原样（{1}），数据没有变化。	{0} Shrinking was interrupted and rolled back ({1}); no data was changed.
+{0} 调整被中断，已恢复原样（{1}），数据没有变化。	{0} Resizing was interrupted and rolled back ({1}); no data was changed.
+{0} 扩大没有完成（{1}），数据没有变化。	{0} Expanding didn't complete ({1}); no data was changed.
+{0} 缩小没有完成（{1}），数据没有变化。	{0} Shrinking didn't complete ({1}); no data was changed.
+{0} 调整没有完成（{1}），数据没有变化。	{0} Resizing didn't complete ({1}); no data was changed.
+扩大到 {0}，成功。	Expanded to {0} successfully.
+缩小到 {0}，成功。	Shrank to {0} successfully.
+调整到 {0}，成功。	Resized to {0} successfully.
+输入想要的大小（MB），或点上面的常用大小。	Enter the size you want (MB), or click one of the common sizes above.
+和现在差不到 16 MB，不用调整。	Less than 16 MB from the current size; no resize needed.
+太小：至少 {0}（已用空间加安全余量）。	Too small: at least {0} (used space plus a safety margin).
+太大：最多 {0}。	Too large: at most {0}.
+太大：最多 {0}（Kindle 存储是 FAT，单个文件最大 4 GB）。	Too large: at most {0} (Kindle storage is FAT, so a single file can be at most 4 GB).
+太大：最多 {0}（受 Kindle 剩余空间限制，要给 Kindle 留 {1} MB）。	Too large: at most {0} (limited by the Kindle's free space; {1} MB must be left for the Kindle).
+扩大 {0}：在线完成，不用重启 Android。	Expand by {0}: done online, no Android restart needed.
+扩大 {0}：在线完成，不用重启 Android。FAT 上要真的写满新增空间，可能要一两分钟。	Expand by {0}: done online, no Android restart needed. On FAT the new space has to be actually written, which may take a minute or two.
+扩大 {0}：需要重启 Android（离线调整，约几分钟）。	Expand by {0}: Android must restart (offline resize, a few minutes).
+缩小 {0}，这些空间还给 Kindle：需要重启 Android（离线调整，约几分钟）。	Shrink by {0} and give the space back to the Kindle: Android must restart (offline resize, a few minutes).
+宿主没有回应（VeraDroid 宿主程序是不是旧版本？）	The host isn't responding (is the VeraDroid host program an old version?)
+文件系统：{0}	File system: {0}
+这台机器的 Android 与 Kindle	On this device, Android and Kindle
+共用空间	share storage
+：Android 直接用 Kindle 的剩余空间，没有独立的系统盘镜像，所以不需要、也不能调整大小。想腾出空间就清理书或应用数据。	: Android uses the Kindle's free space directly and has no separate system disk image, so it doesn't need to be resized and can't be. To free up space, remove books or app data.
+可用 {0} · 文件系统 {1}	{0} available · File system {1}
+镜像 {0} · {1}	Image {0} · {1}
+镜像 {0} ·	Image {0} ·
+镜像 {0}（实际占用 {1}） · {2}	Image {0} (actually uses {1}) · {2}
+镜像 {0}（实际占用 {1}） ·	Image {0} (actually uses {1}) ·
+Kindle 用户存储	Kindle user storage
+剩余 {0}	{0} free
+共 {0} · 文件系统 {1}	Total {0} · File system {1}
+书和 Android 镜像都在这里；缩小镜像会把空间还给 Kindle	Books and the Android image are both here; shrinking the image gives space back to the Kindle
+正在离线调整到 {0}。	Resizing offline to {0}.
+Android 会关闭、屏幕上显示进度，完成后自动重新启动（约几分钟）。这个网页会断线，重新开机后在 Kindle 上重新打开传输、输入新的 PIN，这里会显示“上次结果”。	 Android will shut down and show progress on screen, then restart automatically when done (a few minutes). This page will disconnect; after it restarts, reopen the transfer on the Kindle and enter the new PIN, and "Last result" will be shown here.
+最小 {0}	Min {0}
+最大 {0}	Max {0}
+调整大小	Resize
+可调范围 {0} – {1}	Range {0} – {1}
+现在	Currently
+。扩大时在线完成，Android 不用停；缩小要重启 Android。	. Expanding happens online without stopping Android; shrinking requires an Android restart.
+。这台机器的镜像不能在线扩大：不管扩大还是缩小都要重启 Android。	. This device's image can't be expanded online: both expanding and shrinking require an Android restart.
+没有可选的常用大小	No common sizes available
+自定义 MB	Custom MB
+宿主正在调整，请稍等再刷新。	The host is resizing. Wait a moment, then refresh.
+自动扩容	Auto expand
+快满时自动扩大	Expand automatically when nearly full
+镜像里可用空间不到 200 MB、Kindle 还有地方时，每次扩大 512 MB。能在线就当场做，不能就等下次启动 Android 时做。	When the image has less than 200 MB free and the Kindle has room, it expands by 512 MB each time. If it can be done online it happens right away; otherwise it happens the next time Android starts.
+下次启动 VeraDroid 时会自动扩大到 {0}。	It will be expanded to {0} automatically the next time VeraDroid starts.
+上次结果	Last result
+成功	Succeeded
+已回退	Rolled back
+未完成	Not completed
+还没有调整过。	No resizes yet.
+已打开自动扩容	Auto expand turned on
+已关闭自动扩容	Auto expand turned off
+先选一个大小，或输入 MB 数	Pick a size first, or enter a number of MB
+把 Android 存储从	Resize Android storage from
+扩大到	to
+缩小到	to
+在线完成，不用重启 Android，几秒到一分钟（FAT 上可能更久）。	Done online without restarting Android; takes a few seconds to a minute (possibly longer on FAT).
+Android 会	Android will
+，屏幕上显示进度，完成后自动重新启动（约几分钟）。正在运行的应用会被关掉，这个网页也会断线。期间请不要关机或重启 Kindle；电量低时请先充电。书和应用数据不受影响。	. Progress is shown on screen and it restarts automatically when done (a few minutes). Running apps will be closed and this page will disconnect. Don't power off or restart the Kindle in the meantime; charge it first if the battery is low. Books and app data are not affected.
+调整存储空间？	Resize storage?
+正在扩大…（最长十几分钟，请别关页面）	Expanding… (up to 10–20 minutes, please keep this page open)
+正在请求调整…	Requesting resize…
+Android 马上关闭做离线调整，完成后自动重启	Android will shut down now for an offline resize and restart automatically when done
+已调整为 {0}	Resized to {0}
+没有调整：{0}	Not resized: {0}
+{0}（至少 {1}）	{0} (at least {1})
+{0}（最多 {1}）	{0} (at most {1})
+先关闭	shut down first
+# 单独的标点文本节点
+）。	).
+。	.
+，	,
+、	, 
+）	)
+（	(
+：	: 

@@ -250,7 +250,7 @@ public class HostSettingsActivity extends Activity {
         if (!"0".equals(HostLink.status(this).get("hasanim"))) {
             boolean animExp = HostLink.animExperimental(this);
             stepper(animExp ? "翻页动画方向（实验）" : "翻页动画方向", animExp ? HostLink.ANIM_EXP_HINT : "阅读翻页滑动方向，可关闭、自动前后页、跟随手势或固定单手翻页方向。",
-                "KFB_ANIM_MODE", new String[] { "关", "自动前后页", "单手模式", "跟随手势", "右→左", "左→右", "下→上", "上→下" },
+                "KFB_ANIM_MODE", new String[] { "关", "自动前后页", "单手模式", "跟随手势", "右›左", "左›右", "下›上", "上›下" },
                 new String[] { "0", "6", "7", "1", "2", "3", "4", "5" }, "0", new OnSet() {
                     @Override public void set(String v) {
                         if (!"0".equals(v) && "0".equals(host.get("KFB_SWIPE"))) {
@@ -335,7 +335,7 @@ public class HostSettingsActivity extends Activity {
     private void smoothNote(String v) {
         if (smoothNote == null) return;
         boolean preset = v != null && !v.equals("0") && v.length() > 0;
-        smoothNote.setText(preset ? "已按当前模式自动配好刷新与去残影参数（单应用可在“应用优化”里单独覆盖）；如需微调底层参数请切回“自定义”。" : "");
+        smoothNote.setText(L.t(preset ? "已按当前模式自动配好刷新与去残影参数（单应用可在“应用优化”里单独覆盖）；如需微调底层参数请切回“自定义”。" : ""));
         smoothNote.setVisibility(preset ? View.VISIBLE : View.GONE);
         if (customRefreshBox != null) customRefreshBox.setVisibility(preset ? View.GONE : View.VISIBLE);
     }
@@ -409,7 +409,7 @@ public class HostSettingsActivity extends Activity {
         list.addView(compileView);
         LinearLayout r = new LinearLayout(this);
         r.addView(Ui.button(this, "立即优化", 17, true, new View.OnClickListener() {
-            @Override public void onClick(View v) { HostLink.cmd("compile all"); compileView.setText("已收到，正在检查要优化的应用…"); }
+            @Override public void onClick(View v) { HostLink.cmd("compile all"); compileView.setText(L.t("已收到，正在检查要优化的应用…")); }
         }), weight());
         list.addView(r);
         showCompile();
@@ -458,14 +458,14 @@ public class HostSettingsActivity extends Activity {
                             .positive("确认开启", new Runnable() { @Override public void run() {
                                 HostLink.cmd("directboot on");
                                 dbOn[0] = true;
-                                dbBtn.setText("关闭开机直启");
+                                dbBtn.setText(L.t("关闭开机直启"));
                                 onceBtn.setVisibility(View.VISIBLE);
                                 UiMode.guide(HostSettingsActivity.this, "已开启开机直启 VeraDroid（下次重启生效）");
                             } }).show();
                     } else {
                         HostLink.cmd("directboot off");
                         dbOn[0] = false;
-                        dbBtn.setText("开启开机直启 VeraDroid");
+                        dbBtn.setText(L.t("开启开机直启 VeraDroid"));
                         onceBtn.setVisibility(View.GONE);
                         UiMode.guide(HostSettingsActivity.this, "已关闭开机直启，下次重启恢复原生 Kindle");
                     }
@@ -480,9 +480,18 @@ public class HostSettingsActivity extends Activity {
         } else if (st.containsKey("hasdirectboot")) {
             // 不支持时也说明原因（#105）：以前这一节整个不出现
             section("开机直启");
-            TextView dbNo = Ui.text(this, "暂不可用：" + ("noframework".equals(st.get("directbootwhy")) ? "这台 Kindle 缺原生界面的启动配置" : "noscript".equals(st.get("directbootwhy")) ? "缺开机直启脚本，先“检查更新”更新一次" : "所需工具没有执行权限，先更新一次系统"), 15, false);
+            TextView dbNo = Ui.text(this, "暂不可用：" + Ui.directBootWhy(st.get("directbootwhy")), 15, false);
             dbNo.setPadding(0, dp(4), 0, dp(8));
             list.addView(dbNo);
+            if ("1".equals(st.get("directboot"))) {
+                android.widget.Button dbOff = Ui.button(this, "关闭开机直启", 17, false, new View.OnClickListener() {
+                    @Override public void onClick(View v) {
+                        HostLink.cmd("directboot off");
+                        UiMode.guide(HostSettingsActivity.this, "已关闭开机直启，下次重启恢复原生 Kindle");
+                    }
+                });
+                list.addView(dbOff);
+            }
         }
     }
 

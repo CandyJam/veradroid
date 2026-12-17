@@ -134,7 +134,8 @@ bt_input_present() {
 bt_release() { alive $W/bt.pid && kill -USR1 "$(cat $W/bt.pid)" 2>/dev/null; return 0; }
 # 回到 Android：桥在跑就重新独占；auto 模式下桥没起（开机时没有配对设备，后来在 Kindle 设置里配对了）就在后台查一次
 bt_grab() {
-    if alive $W/bt.pid; then kill -USR2 "$(cat $W/bt.pid)" 2>/dev/null; else bt_late_bg grab; fi
+    # 不在解冻的关键路径上（性能：bt_supported 的 lipc 查询要几百毫秒）
+    if alive $W/bt.pid; then kill -USR2 "$(cat $W/bt.pid)" 2>/dev/null; else ( bt_late_bg grab ) </dev/null 3>&- & fi
     return 0
 }
 bt_stop() {
@@ -165,6 +166,7 @@ bt_status_lines() {
     echo "btdev=$(awk -F'\t' '{printf "%s%s:%s", (NR>1?",":""), $1, $2}' $W/bt.state 2>/dev/null)"
     echo "btmap=${BT_PT_MAP:-volume}"
     echo "btswap=${BT_PT_SWAP:-0}"
+    echo "btforce=${BT_PT_FORCE:-0}"
     echo "btbridge=$(bt_mode)"
 }
 
@@ -458,15 +460,16 @@ bt_power() {  # 1|0：开关 Kindle 的蓝牙（和 Kindle 设置里的开关是
 bt_cmd() {
     if [ $# -ge 2 ]; then sub=$1; shift; arg="$*"; else sub=${1%% *}; arg=; [ "$sub" != "$1" ] && arg=${1#* }; fi
     case "$sub" in
-        map|swap|bridge)
+        map|swap|bridge|force)
             case "$sub:$arg" in
                 map:volume|map:page|map:dpad|map:raw) k=BT_PT_MAP ;;
                 swap:0|swap:1) k=BT_PT_SWAP ;;
+                force:0|force:1) k=BT_PT_FORCE ;;
                 bridge:auto|bridge:0|bridge:1) k=BT_BRIDGE ;;
                 *) t "bt: bad argument"; return 1 ;;
             esac
             vd_conf_set $SYS/settings.conf "$k" "$arg" || t "bt: could not save $k (disk full?), settings.conf left as it was"
-            case "$k" in BT_PT_MAP) BT_PT_MAP=$arg ;; BT_PT_SWAP) BT_PT_SWAP=$arg ;; BT_BRIDGE) BT_BRIDGE=$arg ;; esac
+            case "$k" in BT_PT_MAP) BT_PT_MAP=$arg ;; BT_PT_SWAP) BT_PT_SWAP=$arg ;; BT_PT_FORCE) BT_PT_FORCE=$arg ;; BT_BRIDGE) BT_BRIDGE=$arg ;; esac
             type settings_publish >/dev/null 2>&1 && settings_publish
             alive $W/bt.pid && kill -HUP "$(cat $W/bt.pid)" 2>/dev/null
             if [ "$k" = BT_BRIDGE ] && bt_supported; then

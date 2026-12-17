@@ -1,7 +1,7 @@
 #!/bin/sh
 # Native test of input/vinput.c (veradroid-input): gestures and pass-through for multitouch protocol B, protocol A
 # (with / without tracking ids) and single-touch sources, fed through an LD_PRELOAD fake evdev/uinput
-# (tests/vinput/fakeevdev.c, driver tests/vinput/run.py). Needs Linux with gcc, the kernel uapi headers and python3
+# (tests/vinput/fakeevdev.c, driver tests/vinput/run.py; the pen-as-finger cases in tests/vinput/pen.py). Needs Linux with gcc, the kernel uapi headers and python3
 # (needs a Linux host; macOS has no linux/input.h).
 #   sh tests/vinput-test.sh            # also compares protocol B output with input/vinput.c at $VINPUT_BASE (git rev,
 #                                      # default b5f37b3 = main before fix/corner-in-edge), event for event;
@@ -25,6 +25,9 @@ if [ -n "$BASE" ]; then
 fi
 if [ -n "$BASE" ]; then
     gcc -O2 -o "$T/vinput-base" "$T/base.c"
-    exec python3 "$R/tests/vinput/run.py" "$T/vinput" "$T/fakeevdev.so" --base "$T/vinput-base"
+    python3 "$R/tests/vinput/run.py" "$T/vinput" "$T/fakeevdev.so" --base "$T/vinput-base"
+else
+    python3 "$R/tests/vinput/run.py" "$T/vinput" "$T/fakeevdev.so"
 fi
-exec python3 "$R/tests/vinput/run.py" "$T/vinput" "$T/fakeevdev.so"
+# pen as finger (--pen, G_PEN): tests/vinput/pen.py
+exec python3 "$R/tests/vinput/pen.py" "$T/vinput" "$T/fakeevdev.so"

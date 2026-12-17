@@ -82,7 +82,7 @@ final class ReaderTurn {
 
     /** 显示桥 SWIPE 的方向（0 下 1 上 2 左 3 右），-1 = 不动画。mode：0 关、1 跟随、2 左、3 右、4 上、5 下、6 自动前后页（下一页往左、上一页往右）。 */
     static int slideDir(int mode, boolean noSwipe, int dir) {
-        if (mode <= 0 || mode > 6 || noSwipe) return -1;
+        if (mode <= 0 || mode > 7 || noSwipe) return -1;   // 7 单手模式：和自动前后页一样按翻页方向
         switch (mode) {
         case 2: return 2;
         case 3: return 3;

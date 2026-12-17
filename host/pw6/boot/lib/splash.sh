@@ -3,12 +3,21 @@
 # 进度来自 Android 自己的开机事件（logcat -b events 里的 boot_progress_*），不是假的计时条。
 POEMS=$VD/boot/poems.txt
 
+# 按语言挑（docs/i18n.md 2.6）：zh 只挑中文那几首、en 只挑英文、ja 用 poems-ja.txt；没设语言（auto）和原来一样全挑
 splash_pick() {
     [ -f "$POEMS" ] || return 1
-    n=$(grep -c . "$POEMS")
+    sp_src=$POEMS
+    case "$(vd_lang 2>/dev/null)" in
+        zh) LC_ALL=C grep '[^ -~]' "$POEMS" > $W/poems.sel ;;
+        en) LC_ALL=C grep -v '[^ -~]' "$POEMS" | grep . > $W/poems.sel ;;
+        ja) if [ -s "$VD/boot/poems-ja.txt" ]; then cp "$VD/boot/poems-ja.txt" $W/poems.sel; else : > $W/poems.sel; fi ;;
+        *) : > $W/poems.sel ;;
+    esac
+    [ -s $W/poems.sel ] && sp_src=$W/poems.sel
+    n=$(grep -c . "$sp_src")
     [ "$n" -gt 0 ] || return 1
     r=$(( $(head -c 2 /dev/urandom | od -An -tu2 | tr -d ' \n') % n + 1 ))
-    sed -n "${r}p" "$POEMS" > $W/poem
+    sed -n "${r}p" "$sp_src" > $W/poem
 }
 
 # 整屏画一次（带一次闪刷，把书库的画面彻底盖掉）
@@ -78,6 +87,8 @@ splash_update() {   # $1 = 百分比  $2 = 文字
 # 开机完成：放开显示桥，整屏闪刷把 Android 桌面画出来
 splash_end() {
     rm -f $X/ctl/sleep $W/splash.on
+    # 开机（或自动更新后重启）期间没人碰屏幕，Kindle 的空闲计时一直在走，开完机马上就息屏（#251）：开机画面结束时续一次
+    vd_timeout 5 lipc-set-prop -i com.lab126.powerd touchScreenSaverTimeout 1 >/dev/null 2>&1 &
     epd_send FULL
 }
 

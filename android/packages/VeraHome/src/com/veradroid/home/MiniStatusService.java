@@ -37,6 +37,10 @@ import java.util.Map;
 public class MiniStatusService extends Service {
     private static final String TAG = "VeraMiniStatus";
     static final String KEY_ON = "mini_on", KEY_POS = "mini_pos", KEY_CLOCK = "mini_clock";
+    /** 小图标外面的细黑框（默认有）、大小（MiniLogic.SIZE_LABELS 的下标，默认“标准”）——#275 */
+    static final String KEY_FRAME = "mini_frame", KEY_SIZE = "mini_size";
+    private float sc = 1f; private boolean frame = true;
+    private int px(int v) { return Math.max(1, Math.round(dp(v) * sc)); }
     private static volatile boolean active;
     private static volatile boolean reserving;
 
@@ -224,7 +228,12 @@ public class MiniStatusService extends Service {
         wm = (WindowManager) getSystemService(WINDOW_SERVICE);
         boolean right = MiniLogic.right(pos), top = MiniLogic.top(pos);
         int grav = (top ? Gravity.TOP : Gravity.BOTTOM) | (right ? Gravity.RIGHT : Gravity.LEFT);
-        int iconW = dp(24), h = dp(20), edge = 0;   // 贴顶紧凑：清晰易读且不遮挡应用右上角搜索栏/菜单按钮
+        android.content.SharedPreferences sp0 = Store.prefs(this, "home");
+        sc = MiniLogic.scale(sp0.getInt(KEY_SIZE, 1)); frame = sp0.getBoolean(KEY_FRAME, true);
+        int iconW = px(24), h = px(20), edge = 0;
+        // 放在顶上时高度不能超过系统状态栏那一截：占位窗口（TYPE_STATUS_BAR）比状态栏高时，系统把整截顶部画成黑的、小图标也被盖住（PW6 模拟器实测）。
+        // 顶上调大只放大文字和宽度；放在底下没有这个限制
+        if (top) h = Math.min(h, Math.max(dp(20), StatusBarService.height(this)));   // 贴顶紧凑：清晰易读且不遮挡应用右上角搜索栏/菜单按钮
         icon = new WifiIcon(this);
         icon.set(wifiNow);
         icon.setOnTouchListener(new View.OnTouchListener() {
@@ -266,13 +275,14 @@ public class MiniStatusService extends Service {
             wm.addView(icon, ip);
             // 固定宽度（不用 WRAP_CONTENT：窗口大小跟着文字变会让显示桥丢掉这一块）；有时间就宽一点
             boolean withClock = Store.prefs(this, "home").getBoolean(KEY_CLOCK, false);
-            int infoW = dp(withClock ? 94 : 52);
+            int infoW = px(withClock ? 94 : 52);
             WindowManager.LayoutParams tp = lp(infoW, h, grav, edge + iconW, edge, true, "VeraMiniInfo");
             wm.addView(info, tp);
             if (btSup) {
-                btIcon = new StatusBarService.BtIconView(this, true);
+                btIcon = new StatusBarService.BtIconView(this, frame);
+                btIcon.glyph = 0.78f;
                 btIcon.setState(btNow);
-                wm.addView(btIcon, lp(dp(20), h, grav, edge + iconW + infoW, edge, true, "VeraMiniBt"));
+                wm.addView(btIcon, lp(px(20), h, grav, edge + iconW + infoW, edge, true, "VeraMiniBt"));
             }
             shown = true;
         } catch (Throwable t) {
@@ -368,7 +378,7 @@ public class MiniStatusService extends Service {
             super(c);
             bg.setColor(Color.WHITE);
             line.setColor(Color.BLACK); line.setStyle(Paint.Style.STROKE); line.setStrokeWidth(Math.max(1, dp(1)));
-            txt.setColor(Color.BLACK); txt.setTextSize(dp(12)); txt.setTextAlign(Paint.Align.CENTER);
+            txt.setColor(Color.BLACK); txt.setTextSize(dp(12) * sc); txt.setTextAlign(Paint.Align.CENTER);
             txt.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
             txt.setAntiAlias(false); txt.setSubpixelText(false);
         }
@@ -377,7 +387,7 @@ public class MiniStatusService extends Service {
             float w = getWidth(), h = getHeight();
             c.drawRect(0, 0, w, h, bg);
             float s = line.getStrokeWidth() / 2f;
-            c.drawRect(s, s, w - s, h - s, line);
+            if (frame) c.drawRect(s, s, w - s, h - s, line);
             Paint.FontMetrics fm = txt.getFontMetrics();
             c.drawText(text, w / 2f, h / 2f - (fm.ascent + fm.descent) / 2f, txt);
         }
@@ -389,7 +399,7 @@ public class MiniStatusService extends Service {
         private int state = MiniLogic.WIFI_NOLINK;
         WifiIcon(Context c) {
             super(c);
-            arc.setStyle(Paint.Style.STROKE); arc.setColor(Color.BLACK); arc.setStrokeWidth(Math.max(2, dp(2)));
+            arc.setStyle(Paint.Style.STROKE); arc.setColor(Color.BLACK); arc.setStrokeWidth(Math.max(2, dp(2) * sc));
             dot.setStyle(Paint.Style.FILL); dot.setColor(Color.BLACK);
             bg.setColor(Color.WHITE);
             line.setStyle(Paint.Style.STROKE); line.setColor(Color.BLACK); line.setStrokeWidth(Math.max(1, dp(1)));
@@ -399,7 +409,7 @@ public class MiniStatusService extends Service {
             float w = getWidth(), h = getHeight();
             c.drawRect(0, 0, w, h, bg);
             float s = line.getStrokeWidth() / 2f;
-            c.drawRect(s, s, w - s, h - s, line);
+            if (frame) c.drawRect(s, s, w - s, h - s, line);
             float cx = w / 2f, by = h * 0.80f, u = Math.min(w, h) * 0.105f;
             c.drawCircle(cx, by - u * 0.2f, Math.max(1.5f, u * 0.55f), dot);
             if (state == MiniLogic.WIFI_NOLINK) arc.setPathEffect(new android.graphics.DashPathEffect(new float[] { 4, 4 }, 0)); else arc.setPathEffect(null);

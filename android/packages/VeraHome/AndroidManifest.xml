@@ -1,9 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.veradroid.home"
-    android:versionCode="252"
-    android:versionName="2.0.46">
+    android:versionCode="327"
+    android:versionName="2.0.98">
     <uses-sdk android:minSdkVersion="25" android:targetSdkVersion="25" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.MANAGE_ACTIVITY_STACKS" />
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.BLUETOOTH" />
@@ -36,6 +37,7 @@
     <uses-permission android:name="android.permission.WRITE_MEDIA_STORAGE" />
     <uses-permission android:name="android.permission.WRITE_SETTINGS" />
     <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS" />
+    <uses-permission android:name="android.permission.CHANGE_CONFIGURATION" />
     <!-- 方块风格首页的 Android 小部件卡片（AppWidgetHost）：平台签名的特权应用可以直接绑定 -->
     <uses-permission android:name="android.permission.BIND_APPWIDGET" />
     <application
@@ -77,6 +79,13 @@
             android:launchMode="singleInstance"
             android:taskAffinity="com.veradroid.home.panel"
             android:screenOrientation="nosensor"
+            android:configChanges="keyboard|keyboardHidden|orientation|screenSize|smallestScreenSize|screenLayout|density|fontScale" />
+        <activity
+            android:name=".HomeLibraryActivity"
+            android:theme="@android:style/Theme.Holo.Light.NoActionBar"
+            android:excludeFromRecents="true"
+            android:screenOrientation="nosensor"
+            android:windowSoftInputMode="adjustResize"
             android:configChanges="keyboard|keyboardHidden|orientation|screenSize|smallestScreenSize|screenLayout|density|fontScale" />
         <activity
             android:name=".InboxActivity"
@@ -200,6 +209,20 @@
             android:screenOrientation="nosensor"
             android:configChanges="keyboard|keyboardHidden|orientation|screenSize|smallestScreenSize|screenLayout|density|fontScale" />
         <activity
+            android:name=".KidsActivity"
+            android:theme="@android:style/Theme.Holo.Light.NoActionBar"
+            android:excludeFromRecents="true"
+            android:launchMode="singleTask"
+            android:taskAffinity="com.veradroid.home.kids"
+            android:screenOrientation="nosensor"
+            android:configChanges="keyboard|keyboardHidden|orientation|screenSize|smallestScreenSize|screenLayout|density|fontScale" />
+        <activity
+            android:name=".VocabActivity"
+            android:theme="@android:style/Theme.Holo.Light.NoActionBar"
+            android:excludeFromRecents="true"
+            android:screenOrientation="nosensor"
+            android:configChanges="keyboard|keyboardHidden|orientation|screenSize|smallestScreenSize|screenLayout|density|fontScale" />
+        <activity
             android:name=".TransferActivity"
             android:theme="@android:style/Theme.Holo.Light.NoActionBar"
             android:excludeFromRecents="true"
@@ -224,6 +247,24 @@
             android:excludeFromRecents="true"
             android:screenOrientation="nosensor"
             android:configChanges="keyboard|keyboardHidden|orientation|screenSize|smallestScreenSize|screenLayout|density|fontScale" />
+        <activity
+            android:name=".ReceiptActivity"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar"
+            android:excludeFromRecents="true"
+            android:launchMode="singleTask"
+            android:taskAffinity="com.veradroid.home.receipt" />
+        <activity
+            android:name=".ResumeNudgeActivity"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:taskAffinity="com.veradroid.home.nudge" />
+        <activity
+            android:name=".PortalActivity"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar"
+            android:excludeFromRecents="true"
+            android:launchMode="singleTask"
+            android:taskAffinity="com.veradroid.home.portal" />
         <activity
             android:name=".SwitcherActivity"
             android:theme="@android:style/Theme.Holo.Light.Dialog.NoActionBar"

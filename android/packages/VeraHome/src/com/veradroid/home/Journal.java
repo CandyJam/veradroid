@@ -70,12 +70,42 @@ final class Journal {
     /** 开关：屏保自动用今日日票（阅读档案概览里打开）。 */
     static boolean autoSaver(Context c) { return p(c).getBoolean("auto_saver", false); }
     static void setAutoSaver(Context c, boolean on) {
-        p(c).edit().putBoolean("auto_saver", on).remove("auto_saver.at").apply();
+        SharedPreferences sp = p(c);
+        if (on) {
+            // 记下原来的屏保选择，关掉时还原（#220：以前只把图放进屏保文件夹，默认“Kindle 自带屏保”时根本不会用到它）
+            String prev = readSel();
+            if (prev == null || !prev.contains("file=sd/" + SAVER_FILE)) sp.edit().putString("auto_saver.prev", prev == null ? "" : prev).apply();
+        }
+        sp.edit().putBoolean("auto_saver", on).putBoolean("auto_saver.pick", on).remove("auto_saver.at").apply();
         if (on) refreshSaver(c, true);
-        else { File f = new File(SAVER_DIR, SAVER_FILE); f.delete(); }
+        else {
+            String cur = readSel();
+            if (cur != null && cur.contains("file=sd/" + SAVER_FILE)) {
+                String prev = sp.getString("auto_saver.prev", "");
+                if (prev.length() == 0) new File(SAVER_DIR, ".vd-saver").delete(); else writeSel(prev);
+            }
+            new File(SAVER_DIR, SAVER_FILE).delete();
+        }
     }
     static final String SAVER_DIR = "/data/media/0/Screensaver", SAVER_FILE = "阅读日票-今日.png";
     private static volatile boolean saverBusy;
+    static String readSel() {
+        File f = new File(SAVER_DIR, ".vd-saver");
+        if (!f.isFile()) return null;
+        try { byte[] b = new byte[(int) Math.min(f.length(), 4096)]; java.io.FileInputStream in = new java.io.FileInputStream(f);
+              try { int n = in.read(b); return n <= 0 ? "" : new String(b, 0, n, "UTF-8"); } finally { in.close(); } }
+        catch (Exception e) { return null; }
+    }
+    static void writeSel(String txt) {
+        try {
+            File dir = new File(SAVER_DIR); dir.mkdirs();
+            File tmp = new File(dir, ".vd-saver.tmp");
+            FileOutputStream o = new FileOutputStream(tmp);
+            try { o.write(txt.getBytes("UTF-8")); } finally { o.close(); }
+            tmp.setReadable(true, false);
+            tmp.renameTo(new File(dir, ".vd-saver"));
+        } catch (Exception ignored) { }
+    }
     /** 读了一段（Stats.addReading）或开关刚打开：最多 20 分钟重画一次今天的日票，放进屏保目录（覆盖同一个文件）。 */
     static void refreshSaver(final Context c, boolean now) {
         if (!autoSaver(c) || saverBusy) return;
@@ -97,6 +127,12 @@ final class Journal {
                 tmp.setReadable(true, false);
                 tmp.renameTo(out);
                 bm.recycle();
+                // 屏保选成“只用这一张”（宿主每次进屏保读 .vd-saver）
+                // 只在刚打开开关后选一次：之后用户在屏保页改成别的，就尊重用户的选择
+                if (autoSaver(app) && sp.getBoolean("auto_saver.pick", false)) {
+                    writeSel("mode=one\nfile=sd/" + SAVER_FILE + "\n");
+                    sp.edit().putBoolean("auto_saver.pick", false).apply();
+                }
             } catch (Throwable ignored) {
             } finally { saverBusy = false; }
         } }, "journal-saver").start();
@@ -215,6 +251,13 @@ final class Journal {
         } catch (Throwable ignored) { }
         sp.edit().putString(b + "f", d).putInt("tk.n", no).putString("tk." + no, t.toString()).apply();
         return no;
+    }
+
+    /** 删掉本机的一张读书票（社区 #85）：票本身，加上这本书的读完日（不然成就、读完数照样算它）。 */
+    static void deleteTicket(Context c, Ticket t) {
+        SharedPreferences.Editor e = p(c).edit().remove("tk." + t.no);
+        if (t.title != null) e.remove("b." + key(t.title, t.author, t.path) + ".f");
+        e.apply();
     }
 
     /** 取消“已读”：书的读完日去掉（已经发的票留着，票是纪念）。 */

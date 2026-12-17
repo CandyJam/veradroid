@@ -188,7 +188,7 @@ final class BindGate {
         box.addView(mTitle);
 
         final EditText codeInput = Ui.editText(a);
-        codeInput.setHint("输入 6 位数字绑定码");
+        codeInput.setHint(L.t("输入 6 位数字绑定码"));
         codeInput.setSingleLine(true);
         codeInput.setInputType(InputType.TYPE_CLASS_NUMBER);
         codeInput.setTextSize(18);
@@ -277,10 +277,10 @@ final class BindGate {
                         ui.post(new Runnable() { @Override public void run() {
                             if (!alive.get() || gone(a)) return;
                             if (canReset) {
-                                qrStatus.setText(em + "\n若这是新设备，可点下方按钮更换设备 ID 重试");
+                                qrStatus.setText(L.t(em + "\n若这是新设备，可点下方按钮更换设备 ID 重试"));
                                 retryIdBtn.setVisibility(View.VISIBLE);
                             } else {
-                                qrStatus.setText(em + "（可使用下方 6 位绑定码）");
+                                qrStatus.setText(L.t(em + "（可使用下方 6 位绑定码）"));
                             }
                         } });
                         return;
@@ -297,9 +297,9 @@ final class BindGate {
                         if (bm != null) {
                             qrImg.setImageBitmap(bm);
                             qrImg.setVisibility(View.VISIBLE);
-                            qrStatus.setText("用手机扫描上方二维码确认绑定（5 分钟有效）");
+                            qrStatus.setText(L.t("用手机扫描上方二维码确认绑定（5 分钟有效）"));
                         } else {
-                            qrStatus.setText("手机浏览器打开：\n" + qrUrl + "\n确认绑定后自动继续下载");
+                            qrStatus.setText(L.t("手机浏览器打开：\n" + qrUrl + "\n确认绑定后自动继续下载"));
                         }
                     } });
 
@@ -328,7 +328,7 @@ final class BindGate {
                             } else if ("expired".equals(st)) {
                                 ui.post(new Runnable() { @Override public void run() {
                                     if (!alive.get() || gone(a)) return;
-                                    qrStatus.setText("二维码已过期，请关闭后重新点下载刷新");
+                                    qrStatus.setText(L.t("二维码已过期，请关闭后重新点下载刷新"));
                                 } });
                                 return;
                             }
@@ -337,13 +337,13 @@ final class BindGate {
                     if (alive.get() && boundGate.get() && !gone(a)) {
                         ui.post(new Runnable() { @Override public void run() {
                             if (!alive.get() || !boundGate.get() || gone(a)) return;
-                            qrStatus.setText("二维码已过期，请关闭后重新点下载刷新");
+                            qrStatus.setText(L.t("二维码已过期，请关闭后重新点下载刷新"));
                         } });
                     }
                 } catch (final Throwable e) {
                     ui.post(new Runnable() { @Override public void run() {
                         if (!alive.get() || gone(a)) return;
-                        qrStatus.setText("二维码获取失败，请直接用下方 6 位绑定码");
+                        qrStatus.setText(L.t("二维码获取失败，请直接用下方 6 位绑定码"));
                     } });
                 }
             }

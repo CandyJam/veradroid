@@ -36,7 +36,7 @@ public class InboxActivity extends Activity {
         page.addView(title);
 
         TextView addr = Ui.text(this, "d-" + Update.deviceId(this) + "@wenjin.jp", 14, false);
-        addr.setTextColor(Color.DKGRAY);
+        addr.setTextColor(Color.BLACK);
         addr.setPadding(0, 0, 0, dp(4));
         page.addView(addr);
 
@@ -61,6 +61,28 @@ public class InboxActivity extends Activity {
         actions.addView(syncBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         page.addView(actions);
         Blocks.restyle(this, page, title, actions, "Inbox / mail to Kindle");
+        if (Blocks.on(this)) {   // 第十七轮：邮箱地址是这页唯一要记的东西——小标签 + 宋体大字，状态放下面一行小字
+            int at = page.indexOfChild(addr);
+            TextView lab = Ui.text(this, "把书发到", 13, false);
+            Blocks.label(lab);
+            lab.setPadding(0, dp(16), 0, dp(4));
+            page.addView(lab, at);
+            Fonts.title(addr);
+            addr.setTextSize(Ui.textSp(24) * Ui.uiScale(this));
+            addr.setTextIsSelectable(true);
+            addr.setPadding(0, 0, 0, dp(10));
+            status.setTextSize(Ui.textSp(14) * Ui.uiScale(this));
+            int si = page.indexOfChild(status);
+            page.addView(Blocks.hair(this), si);
+            status.setPadding(0, dp(12), 0, dp(6));
+        } else {   // 第二十轮：经典风格也让地址好认——一行“把书发到”，地址放大、可以选中复制（以前 14 号小字夹在标题下面）
+            TextView lab = Ui.text(this, "把书发到", 14, false);
+            lab.setPadding(0, dp(12), 0, dp(2));
+            page.addView(lab, page.indexOfChild(addr));
+            addr.setTextSize(Ui.textSp(20) * Ui.uiScale(this));
+            addr.setTextIsSelectable(true);
+            addr.setPadding(0, 0, 0, dp(10));
+        }
 
         sync();
     }
@@ -69,7 +91,7 @@ public class InboxActivity extends Activity {
         if (syncing) return;
         syncing = true;
         if (syncBtn != null) syncBtn.setEnabled(false);
-        status.setText("正在同步到 Books…");
+        status.setText(L.t("正在同步到 Books…"));
         new Thread(new Runnable() {
             @Override public void run() {
                 InboxSync.sync(InboxActivity.this, new InboxSync.Result() {
@@ -81,8 +103,8 @@ public class InboxActivity extends Activity {
                             syncing = false;
                             if (isFinishing()) return;
                             if (syncBtn != null) syncBtn.setEnabled(true);
-                            if (error != null) { status.setText("同步失败"); say(error); return; }
-                            status.setText(count > 0 ? "已收 " + count + " 个文件到 Books" : "没有待收文件");
+                            if (error != null) { status.setText(L.t("同步失败")); say(error); return; }
+                            status.setText(L.t(count > 0 ? "已收 " + count + " 个文件到 Books" : "没有待收文件"));
                             VeraToast.show(InboxActivity.this, count > 0 ? "已放到书架" : "邮箱是空的");
                         }});
                     }

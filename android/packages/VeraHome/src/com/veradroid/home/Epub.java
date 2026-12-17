@@ -45,7 +45,47 @@ final class Epub {
     /** 一张插图：pos = 在章节文字里的位置（那个字是 IMG），src = EPUB 里的文件名（已按章节文件的目录解析好）。 */
     static final class Img {
         final int pos; final String src;
-        Img(int pos, String src) { this.pos = pos; this.src = src; }
+        /** 夹在一行字中间的图（公式、分数、生僻字图）：跟着文字排，不单独占一页；在 text 里的字是 INL */
+        final boolean inline;
+        Img(int pos, String src) { this(pos, src, false); }
+        Img(int pos, String src, boolean inline) { this.pos = pos; this.src = src; this.inline = inline; }
+    }
+    /** 行内图在正文里的占位字符（#288）。书里原有的这个字会被换成空格。 */
+    static final char INL = '\uFFFB';
+    /**
+     * 章节文字（按对象本身，不按内容）→ 里面的行内图。阅读器排版时按位置找图。
+     * 打开着的阅读页计数：每个阅读页打开时 inlineAcquire、关掉时 inlineRelease，最后一个关掉时清空。
+     * 以前用 WeakHashMap（按内容比较）：整本重新解析后表里留的是先读的那一章的字符串，它被回收后整条没了，图全变成空框；
+     * 也不能在打开新阅读页时清空：同时有两个阅读页（从桌面续读又开了一个）时会把前一个的表清掉。
+     */
+    private static final java.util.IdentityHashMap<String, List<Img>> INLINE = new java.util.IdentityHashMap<String, List<Img>>();
+    private static int inlineUsers;
+    static void inlineAcquire() { synchronized (INLINE) { inlineUsers++; } }
+    static void inlineRelease() { synchronized (INLINE) { if (--inlineUsers <= 0) { inlineUsers = 0; INLINE.clear(); } } }
+    private static void inlinePut(String text, List<Img> l) { synchronized (INLINE) { INLINE.put(text, l); } }
+    /** 章节文字换成了 newText（截掉了后面一段）：行内图跟过去 */
+    static void inlineRetext(String oldText, String newText) {
+        synchronized (INLINE) {
+            List<Img> l = INLINE.get(oldText);
+            if (l == null) return;
+            List<Img> k = new ArrayList<Img>();
+            for (Img g : l) if (g.pos < newText.length()) k.add(g);
+            if (!k.isEmpty()) INLINE.put(newText, k);
+        }
+    }
+    /** text 里 pos 处的行内图；没有返回 null */
+    static Img inlineAt(String text, int pos) {
+        List<Img> l;
+        synchronized (INLINE) { l = text == null ? null : INLINE.get(text); }
+        if (l == null) return null;
+        for (Img g : l) if (g.pos == pos) return g;
+        return null;
+    }
+    /** text 里全部行内图（读尺寸时一次读完一章的） */
+    static List<Img> inlineAll(String text) {
+        List<Img> l;
+        synchronized (INLINE) { l = text == null ? null : INLINE.get(text); }
+        return l == null ? java.util.Collections.<Img>emptyList() : l;
     }
     /** 插图在正文里的占位字符（Unicode 的“对象替换字符”）。书里原有的这个字会被换成空格，所以它一定是插图。 */
     static final char IMG = '\uFFFC';
@@ -260,8 +300,9 @@ final class Epub {
     /** 目录缓存：下次打开时整本还没读完目录就能用（跳到某一章只读那一个文件）。 */
     static final class Cached { final List<String> entries = new ArrayList<String>(); final List<TocItem> toc = new ArrayList<TocItem>(); String source; }
 
+    // vdtoc4：行内图（#288）不再单独占一行，章节里的字符位置变了
     // vdtoc2：只有插图的章节（封面、插画页）不再跳过，章节编号和 vdtoc1 对不上
-    private static final String CACHE_VER = "vdtoc3";
+    private static final String CACHE_VER = "vdtoc4";
 
     /** 缓存文件名：路径 + 大小 + 修改时间，书换了就是另一个文件。 */
     static String cacheName(File book) {
@@ -631,7 +672,7 @@ final class Epub {
                 Integer n = count.get(r);
                 if (r.length() > 0 && !r.equals(bookTitle) && (chs.size() < 4 || n == null || n * 2 <= chs.size())) t = r;
             }
-            if (t.length() == 0) { String l = lineAt(c.text, 0); if (l.length() > 0 && l.length() <= 30 && l.indexOf(IMG) < 0) t = l; }
+            if (t.length() == 0) { String l = lineAt(c.text, 0); if (l.length() > 0 && l.length() <= 30 && l.indexOf(IMG) < 0 && l.indexOf(INL) < 0) t = l; }
             if (t.length() == 0 && !c.imgs.isEmpty() && c.text.trim().length() <= 1) t = "插图";
             if (t.length() == 0) t = "第 " + (i + 1) + " 节";
             c.title = t;
@@ -946,6 +987,7 @@ final class Epub {
         s = replaceLiteral(s, P_STRIP2, " ");
         if (s.indexOf(MK) >= 0 || s.indexOf(MK_END) >= 0) { s = s.replace(MK, ' ').replace(MK_END, ' '); }
         if (s.indexOf(IMG) >= 0) s = s.replace(IMG, ' ');
+        if (s.indexOf(INL) >= 0) s = s.replace(INL, ' ');
         Matcher m = TAG.matcher(s);
         if (!m.find()) { c.text = stripHtml(s); return c; }
         String dir = entry.contains("/") ? entry.substring(0, entry.lastIndexOf('/') + 1) : "";
@@ -1109,6 +1151,11 @@ final class Epub {
                 else if (kind == 'X' && n >= 0 && n < idEnd.length) idEnd[n] = pos;
                 else if (kind == 'L' && n >= 0 && n < linkStart.length) { linkStart[n] = pos; cur = n; }
                 else if (kind == 'E' && cur >= 0) { linkEnd[cur] = pos; cur = -1; }
+                else if (kind == 'G' && n >= 0 && n < imgSrc.size() && inlineHere(t, marked, e + 1)) {
+                    // 前后同一行里都有字的图（公式、分数）：跟着文字排（#288），不单独占一页
+                    imgs.add(new Img(t.length(), imgSrc.get(n), true));
+                    t.append(INL);
+                }
                 else if (kind == 'G' && n >= 0 && n < imgSrc.size()) {
                     // 插图单独占一行：前后都是换行（翻页时整页显示这张图，前后的字照常排）
                     int len = t.length();
@@ -1138,9 +1185,10 @@ final class Epub {
         t.setLength(n);
         c.text = t.toString();
         if (!imgs.isEmpty()) {
-            List<Img> keep = new ArrayList<Img>();
-            for (Img g : imgs) if (g.pos < n) keep.add(g);
+            List<Img> keep = new ArrayList<Img>(), inl = new ArrayList<Img>();
+            for (Img g : imgs) if (g.pos < n) { if (g.inline) inl.add(g); else keep.add(g); }
             c.imgs = keep;
+            if (!inl.isEmpty()) inlinePut(c.text, inl);
         }
         java.util.Map<String, int[]> ids = new java.util.HashMap<String, int[]>();
         for (int i = 0; i < idNames.size(); i++) {
@@ -1194,6 +1242,24 @@ final class Epub {
         if (w > 0 && w < 64 && (h <= 0 || h < 64) || h > 0 && h < 64 && w <= 0) return null;
         return src;
     }
+    /**
+     * 插图标记处是不是在一行字的中间：前面（已经排好的 t 的最后一个字）不是换行，后面（marked 里 from 之后、跳过空格和别的标记）
+     * 到换行之前还有字。这样的图是行内的公式、分数、生僻字图，跟着文字排；单独一段的图照旧整页显示。
+     */
+    static boolean inlineHere(CharSequence t, String marked, int from) {
+        int len = t.length();
+        int b = len - 1;
+        while (b >= 0 && (t.charAt(b) == ' ' || t.charAt(b) == '\t')) b--;
+        if (b < 0 || t.charAt(b) == '\n' || t.charAt(b) == IMG) return false;
+        for (int i = from; i < marked.length(); i++) {
+            char ch = marked.charAt(i);
+            if (ch == MK) { int e = marked.indexOf(MK_END, i); if (e < 0) return false; i = e; continue; }   // 链接 / 锚点 / 下一张图的标记跳过（连着几张公式图都算行内）
+            if (ch == ' ' || ch == '\t' || ch == '\u00A0') continue;
+            return ch != '\n' && ch != '\r';
+        }
+        return false;
+    }
+
     /** "120" / "120px" → 120；百分比、em 等返回 -1（不知道多大）。 */
     private static int px(String v) {
         if (v == null) return -1;
